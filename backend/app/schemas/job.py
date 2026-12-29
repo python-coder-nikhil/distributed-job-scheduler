@@ -22,7 +22,7 @@ class ScheduleCreate(BaseModel):
         if info.data.get("kind") == ScheduleKind.CRON:
             if not v:
                 raise ValueError("cron_expr is required for cron schedules")
-            from croniter import croniter
+            from croniter import croniter  # type: ignore[import-untyped]
 
             if not croniter.is_valid(v):
                 raise ValueError(f"Invalid cron expression: {v}")
@@ -74,7 +74,7 @@ class ScheduleUpdate(BaseModel):
     @classmethod
     def validate_cron(cls, v: str | None) -> str | None:
         if v is not None:
-            from croniter import croniter
+            from croniter import croniter  # type: ignore[import-untyped]
 
             if not croniter.is_valid(v):
                 raise ValueError(f"Invalid cron expression: {v}")
@@ -150,6 +150,7 @@ class JobListItem(BaseModel):
     priority: int
     status: JobStatus
     created_at: datetime
+    last_execution_at: datetime | None = None
     schedules: list[ScheduleOut] = []
 
     model_config = {"from_attributes": True}

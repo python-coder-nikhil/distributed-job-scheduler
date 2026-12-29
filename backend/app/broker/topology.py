@@ -9,7 +9,7 @@ payloads) or expire land in tasks.dlq for inspection and replay.
 """
 
 import aio_pika
-from aio_pika.abc import AbstractChannel
+from aio_pika.abc import AbstractChannel, Arguments
 
 from app.broker.publisher import QUEUE_MAX_PRIORITY, TASKS_QUEUE
 
@@ -17,7 +17,7 @@ DLX_EXCHANGE = "djs.dlx"
 DLQ_QUEUE = "tasks.dlq"
 DLQ_ROUTING_KEY = "tasks.dlq"
 
-TASKS_QUEUE_ARGS = {
+TASKS_QUEUE_ARGS: Arguments = {
     "x-max-priority": QUEUE_MAX_PRIORITY,
     "x-dead-letter-exchange": DLX_EXCHANGE,
     "x-dead-letter-routing-key": DLQ_ROUTING_KEY,

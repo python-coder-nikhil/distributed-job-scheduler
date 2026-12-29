@@ -60,6 +60,40 @@ async def test_list_jobs_pagination_and_search(client, admin_auth):
     assert res.json()["meta"]["total"] == 1
 
 
+async def test_list_jobs_sort_and_filters(client, admin_auth):
+    headers, _ = admin_auth
+    for i, prio in enumerate([1, 5, 10]):
+        await client.post(
+            "/api/v1/jobs/",
+            json={**JOB, "name": f"sort-{i}", "priority": prio},
+            headers=headers,
+        )
+
+    res = await client.get(
+        "/api/v1/jobs/", params={"sort": "priority", "order": "asc"}, headers=headers
+    )
+    assert res.status_code == 200
+    priorities = [j["priority"] for j in res.json()["data"]]
+    assert priorities == sorted(priorities)
+
+    res = await client.get(
+        "/api/v1/jobs/",
+        params={"priority": 5, "sort": "name", "order": "asc"},
+        headers=headers,
+    )
+    data = res.json()["data"]
+    assert all(j["priority"] == 5 for j in data)
+    assert [j["name"] for j in data] == sorted(j["name"] for j in data)
+
+    res = await client.get(
+        "/api/v1/jobs/", params={"created_after": "2999-01-01T00:00:00"}, headers=headers
+    )
+    assert res.json()["meta"]["total"] == 0
+    # last_execution_at is present in list payloads (null before any run)
+    res = await client.get("/api/v1/jobs/", params={"page_size": 1}, headers=headers)
+    assert "last_execution_at" in res.json()["data"][0]
+
+
 async def test_jobs_require_auth(client):
     assert (await client.get("/api/v1/jobs/")).status_code == 401
     assert (await client.post("/api/v1/jobs/", json=JOB)).status_code == 401

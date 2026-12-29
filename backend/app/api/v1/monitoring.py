@@ -122,23 +122,23 @@ async def platform_summary(
     now = datetime.now(UTC)
     day_ago = now - timedelta(hours=24)
 
-    jobs_by_status = dict(
+    jobs_by_status: dict[JobStatus, int] = dict(
         (
             await db.execute(
                 select(Job.status, func.count(Job.id)).group_by(Job.status)
             )
-        ).all()
+        ).tuples().all()
     )
     jobs_total = sum(jobs_by_status.values())
 
-    exec_by_status = dict(
+    exec_by_status: dict[ExecutionStatus, int] = dict(
         (
             await db.execute(
                 select(JobExecution.status, func.count(JobExecution.id)).group_by(
                     JobExecution.status
                 )
             )
-        ).all()
+        ).tuples().all()
     )
     exec_total = sum(exec_by_status.values())
 
@@ -323,14 +323,14 @@ async def stream_events(
 
     async def snapshot() -> dict:
         async with SessionLocal() as db:
-            exec_counts = dict(
+            exec_counts: dict[ExecutionStatus, int] = dict(
                 (
                     await db.execute(
                         select(JobExecution.status, func.count(JobExecution.id)).group_by(
                             JobExecution.status
                         )
                     )
-                ).all()
+                ).tuples().all()
             )
             recent = (
                 await db.execute(

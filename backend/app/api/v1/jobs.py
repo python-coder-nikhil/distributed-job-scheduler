@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +51,10 @@ async def list_jobs(
     status: JobStatus | None = None,
     task_type: str | None = None,
     priority: int | None = Query(None, ge=1, le=10),
+    sort: str = Query("created_at", pattern="^(created_at|name|priority|status)$"),
+    order: str = Query("desc", pattern="^(asc|desc)$"),
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
 ):
     rows, total = await job_service.list_jobs(
         db,
@@ -58,6 +64,10 @@ async def list_jobs(
         status=status,
         task_type=task_type,
         priority=priority,
+        sort=sort,
+        order=order,
+        created_after=created_after,
+        created_before=created_before,
     )
     return Page(
         data=[JobListItem.model_validate(j) for j in rows],

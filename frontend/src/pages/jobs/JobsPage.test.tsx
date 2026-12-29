@@ -11,6 +11,7 @@ const jobs: JobListItem[] = [
     priority: 2,
     status: "active",
     created_at: new Date().toISOString(),
+    last_execution_at: null,
     schedules: [{ kind: "cron", cron_expr: "0 9 * * *", timezone: "UTC", enabled: true }],
   },
   {
@@ -20,6 +21,7 @@ const jobs: JobListItem[] = [
     priority: 5,
     status: "paused",
     created_at: new Date().toISOString(),
+    last_execution_at: null,
     schedules: [],
   },
 ];

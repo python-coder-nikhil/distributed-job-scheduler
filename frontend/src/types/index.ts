@@ -42,6 +42,7 @@ export interface JobListItem {
   priority: number;
   status: JobStatus;
   created_at: string;
+  last_execution_at: string | null;
   schedules: Schedule[];
 }
 

@@ -61,9 +61,14 @@ docker-compose.yml
 
 ```bash
 cd backend && .venv/bin/pytest
+cd backend && .venv/bin/ruff check . && .venv/bin/mypy app
 cd frontend && npm run typecheck && npm run lint && npm run test && npm run build
 cd frontend && npm run test:e2e   # Playwright E2E (needs the stack running)
-cd backend && .venv/bin/python scripts/load_test.py 50 50   # load test
+cd backend && DJS_LOAD_EMAIL=you@example.com DJS_LOAD_PASSWORD=secret \
+    .venv/bin/python scripts/load_test.py 50 50   # asyncio load test
+DJS_LOAD_EMAIL=you@example.com DJS_LOAD_PASSWORD=secret \
+    .venv/bin/locust -f ../load-tests/locustfile.py --headless -u 50 -r 5 -t 60s \
+    --host http://localhost:8000   # Locust load test
 ```
 
 ## Roadmap

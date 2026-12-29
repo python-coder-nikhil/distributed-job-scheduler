@@ -33,7 +33,9 @@ async def create_job(db: AsyncSession, data: JobCreate, owner: User) -> Job:
     for s in data.schedules:
         db.add(_schedule_from(s, job.id))
     await db.commit()
-    return await get_job(db, job.id)
+    created = await get_job(db, job.id)
+    assert created is not None  # just committed — cannot be missing
+    return created
 
 
 def _schedule_from(s: ScheduleCreate, job_id: int) -> JobSchedule:
@@ -58,6 +60,14 @@ async def get_job(db: AsyncSession, job_id: int) -> Job | None:
     ).scalar_one_or_none()
 
 
+JOB_SORT_FIELDS = {
+    "created_at": Job.created_at,
+    "name": Job.name,
+    "priority": Job.priority,
+    "status": Job.status,
+}
+
+
 async def list_jobs(
     db: AsyncSession,
     *,
@@ -67,6 +77,10 @@ async def list_jobs(
     status: JobStatus | None = None,
     task_type: str | None = None,
     priority: int | None = None,
+    sort: str = "created_at",
+    order: str = "desc",
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
 ) -> tuple[list[Job], int]:
     stmt = select(Job).options(selectinload(Job.schedules))
     count_stmt = select(func.count(Job.id))
@@ -83,17 +97,46 @@ async def list_jobs(
     if priority:
         stmt = stmt.where(Job.priority == priority)
         count_stmt = count_stmt.where(Job.priority == priority)
+    if created_after:
+        stmt = stmt.where(Job.created_at >= created_after)
+        count_stmt = count_stmt.where(Job.created_at >= created_after)
+    if created_before:
+        stmt = stmt.where(Job.created_at <= created_before)
+        count_stmt = count_stmt.where(Job.created_at <= created_before)
     total = (await db.execute(count_stmt)).scalar_one()
-    stmt = stmt.order_by(Job.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
-    rows = (await db.execute(stmt)).scalars().all()
-    return list(rows), total
+    sort_col = JOB_SORT_FIELDS.get(sort, Job.created_at)
+    ordering = sort_col.asc() if order == "asc" else sort_col.desc()
+    # Secondary sort by id keeps pagination stable when the primary key ties.
+    stmt = (
+        stmt.order_by(ordering, Job.id.desc() if order == "desc" else Job.id.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    rows = list((await db.execute(stmt)).scalars().all())
+
+    # Last execution per job — one grouped query for the whole page instead
+    # of N+1 lookups. Attached as a plain attribute read by JobListItem.
+    if rows:
+        last_exec = (
+            await db.execute(
+                select(JobExecution.job_id, func.max(JobExecution.created_at))
+                .where(JobExecution.job_id.in_([j.id for j in rows]))
+                .group_by(JobExecution.job_id)
+            )
+        ).tuples().all()
+        last_by_job = dict(last_exec)
+        for job in rows:
+            job.last_execution_at = last_by_job.get(job.id)  # type: ignore[attr-defined]
+    return rows, total
 
 
 async def update_job(db: AsyncSession, job: Job, data: JobUpdate) -> Job:
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(job, field, value)
     await db.commit()
-    return await get_job(db, job.id)
+    updated = await get_job(db, job.id)
+    assert updated is not None
+    return updated
 
 
 async def delete_job(db: AsyncSession, job: Job) -> None:
@@ -183,4 +226,6 @@ async def cancel_job_executions(db: AsyncSession, job_id: int) -> int:
 async def set_job_status(db: AsyncSession, job: Job, status: JobStatus) -> Job:
     job.status = status
     await db.commit()
-    return await get_job(db, job.id)
+    updated = await get_job(db, job.id)
+    assert updated is not None
+    return updated

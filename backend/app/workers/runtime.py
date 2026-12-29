@@ -21,7 +21,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import aio_pika
-from aio_pika.abc import AbstractIncomingMessage
+from aio_pika.abc import (
+    AbstractChannel,
+    AbstractIncomingMessage,
+    AbstractQueue,
+    AbstractRobustConnection,
+)
 from sqlalchemy import func, select, update
 
 from app.broker.publisher import TASKS_QUEUE
@@ -53,9 +58,9 @@ class WorkerRuntime:
         self.worker_id = (
             f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         )
-        self._connection = None
-        self._channel = None
-        self._queue = None
+        self._connection: AbstractRobustConnection | None = None
+        self._channel: AbstractChannel | None = None
+        self._queue: AbstractQueue | None = None
         self._consume_tag = None
         self._heartbeat_task: asyncio.Task | None = None
         self._semaphore = asyncio.Semaphore(settings.worker_concurrency)
@@ -226,6 +231,8 @@ class WorkerRuntime:
                 return "skipped"
             execution = await db.get(JobExecution, execution_id)
             await db.commit()
+        if execution is None:  # row deleted between claim and fetch
+            return "skipped"
 
         # Cooperative cancel claimed before we started — don't run at all.
         if execution.cancel_requested:
@@ -320,6 +327,8 @@ class WorkerRuntime:
     async def _report_success(self, execution: JobExecution, result, duration_ms: int) -> None:
         async with SessionLocal() as db:
             ex = await db.get(JobExecution, execution.id)
+            if ex is None:
+                return
             ex.status = ExecutionStatus.SUCCEEDED
             ex.finished_at = datetime.now(UTC)
             ex.result = result if isinstance(result, dict) else {"value": result}
@@ -338,7 +347,11 @@ class WorkerRuntime:
         retry = execution.attempt < execution.max_attempts
         async with SessionLocal() as db:
             ex = await db.get(JobExecution, execution.id)
+            if ex is None:
+                return "failed"
             job = await db.get(Job, ex.job_id)
+            if job is None:
+                return "failed"
             ex.error = error
             ex.finished_at = None if retry else datetime.now(UTC)
             if retry:
@@ -401,6 +414,8 @@ class WorkerRuntime:
     async def _report_cancelled(self, execution: JobExecution, reason: str) -> None:
         async with SessionLocal() as db:
             ex = await db.get(JobExecution, execution.id)
+            if ex is None:
+                return
             # Only cancel if still in a cancellable state — a fast handler
             # may have already reported success.
             if ex.status not in (ExecutionStatus.RUNNING, ExecutionStatus.QUEUED):

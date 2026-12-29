@@ -57,7 +57,7 @@ Tables: `users`, `jobs`, `job_schedules`, `job_executions`, `workers`, `worker_h
 | Area | Endpoints |
 |---|---|
 | auth | `POST /auth/register|login|refresh|logout`, `GET /auth/me` |
-| jobs | `GET/POST /jobs/`, `GET/PATCH/DELETE /jobs/{id}`, `POST /jobs/{id}/execute|cancel|pause|resume|retry`, `GET /jobs/{id}/executions|schedules` |
+| jobs | `GET/POST /jobs/` (filters: `q`, `status`, `task_type`, `priority`, `sort`, `order`, `created_after`, `created_before`), `GET/PATCH/DELETE /jobs/{id}`, `POST /jobs/{id}/execute|cancel|pause|resume|retry`, `GET /jobs/{id}/executions|schedules` |
 | schedules | `GET/POST /schedules`, `GET/PATCH/DELETE /schedules/{id}` |
 | executions | `GET /executions/`, `GET /executions/{id}`, `POST /executions/{id}/cancel` |
 | monitoring | `GET /workers/`, `GET /workers/{id}`, `GET /queues/`, `POST /queues/dlq/replay`, `GET /summary`, `GET /logs/` |

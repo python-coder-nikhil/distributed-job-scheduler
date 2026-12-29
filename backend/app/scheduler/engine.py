@@ -59,7 +59,7 @@ async def _deps_satisfied(db: AsyncSession, job_id: int) -> bool:
     return True
 
 
-def _advance_schedule(schedule: JobSchedule, slot: datetime, now: datetime) -> None:
+def _advance_schedule(schedule: JobSchedule, now: datetime) -> None:
     """Move next_run_at forward; disable one-time schedules after firing."""
     if schedule.kind == ScheduleKind.ONCE:
         schedule.enabled = False
@@ -96,12 +96,14 @@ async def scan_due(db: AsyncSession, batch_size: int | None = None) -> dict[str,
     dispatched = skipped_deps = 0
     for sched in schedules:
         slot = sched.next_run_at
+        if slot is None:  # guaranteed by the WHERE clause; defensive
+            continue
         job = sched.job
 
         if not await _deps_satisfied(db, job.id):
             skipped_deps += 1
             logger.info("schedule_skipped_unmet_deps", schedule_id=sched.id, job_id=job.id)
-            _advance_schedule(sched, slot, now)
+            _advance_schedule(sched, now)
             continue
 
         payload = sched.payload_override if sched.payload_override is not None else job.payload
@@ -115,7 +117,7 @@ async def scan_due(db: AsyncSession, batch_size: int | None = None) -> dict[str,
             )
         ).scalar_one_or_none()
         if existing is not None:
-            _advance_schedule(sched, slot, now)
+            _advance_schedule(sched, now)
             continue
 
         execution = JobExecution(
@@ -149,7 +151,7 @@ async def scan_due(db: AsyncSession, batch_size: int | None = None) -> dict[str,
         )
 
         sched.last_run_at = slot
-        _advance_schedule(sched, slot, now)
+        _advance_schedule(sched, now)
         dispatched += 1
 
     await db.commit()

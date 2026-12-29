@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 import aio_pika
-from aio_pika.abc import AbstractRobustChannel, AbstractRobustConnection
+from aio_pika.abc import AbstractChannel, AbstractRobustConnection
 from aio_pika.message import Message
 
 from app.core.config import get_settings
@@ -28,7 +28,7 @@ class BrokerPublisher:
         self._url = url or get_settings().rabbitmq_url
         self._queue_name = queue
         self._connection: AbstractRobustConnection | None = None
-        self._channel: AbstractRobustChannel | None = None
+        self._channel: AbstractChannel | None = None
 
     async def connect(self) -> None:
         if self._connection is None:
@@ -70,16 +70,18 @@ class BrokerPublisher:
         )
         logger.debug("task_published", execution_id=payload.get("execution_id"))
 
-    async def queue_stats(self, queue: str | None = None) -> dict[str, Any]:
+    async def queue_stats(self, queue_name: str | None = None) -> dict[str, Any]:
         """Live broker stats for a queue (passive declare — never creates it)."""
         await self.connect()
         assert self._channel is not None
-        queue = await self._channel.declare_queue(queue or self._queue_name, passive=True)
-        result = queue.declaration_result
+        q = await self._channel.declare_queue(
+            queue_name or self._queue_name, passive=True
+        )
+        result = q.declaration_result
         return {
-            "name": queue.name,
-            "messages": result.message_count,
-            "consumers": result.consumer_count,
+            "name": q.name,
+            "messages": result.message_count if result else 0,
+            "consumers": result.consumer_count if result else 0,
         }
 
     async def dlq_stats(self) -> dict[str, Any]:
@@ -88,12 +90,12 @@ class BrokerPublisher:
         assert self._channel is not None
         from app.broker.topology import DLQ_QUEUE
 
-        queue = await self._channel.declare_queue(DLQ_QUEUE, passive=True)
-        result = queue.declaration_result
+        q = await self._channel.declare_queue(DLQ_QUEUE, passive=True)
+        result = q.declaration_result
         return {
             "name": DLQ_QUEUE,
-            "messages": result.message_count,
-            "consumers": result.consumer_count,
+            "messages": result.message_count if result else 0,
+            "consumers": result.consumer_count if result else 0,
         }
 
     async def replay_dlq(self, max_messages: int = 1000) -> int:
