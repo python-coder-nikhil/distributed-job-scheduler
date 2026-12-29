@@ -18,6 +18,13 @@ export interface Schedule {
   created_at?: string;
 }
 
+export interface Dependency {
+  id: number;
+  job_id: number;
+  depends_on_job_id: number;
+  depends_on_name: string | null;
+}
+
 export interface Job {
   id: number;
   name: string;
@@ -33,6 +40,7 @@ export interface Job {
   created_at: string;
   updated_at: string;
   schedules: Schedule[];
+  dependencies?: Dependency[];
 }
 
 export interface JobListItem {

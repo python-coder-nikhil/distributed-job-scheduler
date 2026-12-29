@@ -11,7 +11,7 @@ current slot and advance next_run_at to the next future occurrence —
 never a thundering-herd replay of every missed slot.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,7 +103,14 @@ async def scan_due(db: AsyncSession, batch_size: int | None = None) -> dict[str,
         if not await _deps_satisfied(db, job.id):
             skipped_deps += 1
             logger.info("schedule_skipped_unmet_deps", schedule_id=sched.id, job_id=job.id)
-            _advance_schedule(sched, now)
+            if sched.kind == ScheduleKind.ONCE:
+                # One-time schedules must not be consumed while deps are
+                # unmet — keep them pending and re-check on the next poll.
+                sched.next_run_at = now + timedelta(
+                    seconds=settings.scheduler_poll_interval
+                )
+            else:
+                _advance_schedule(sched, now)
             continue
 
         payload = sched.payload_override if sched.payload_override is not None else job.payload

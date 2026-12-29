@@ -194,6 +194,45 @@ async def test_unmet_dependency_skips_but_advances_schedule():
 
 
 @pytest.mark.asyncio
+async def test_unmet_dependency_keeps_once_schedule_pending():
+    """A one-time schedule blocked by unmet deps must NOT be consumed —
+    it should stay due (throttled) until the dependency succeeds."""
+    from app.models.dependency import JobDependency
+
+    owner_id = await _owner_id()
+    async with SessionLocal() as db:
+        dep = Job(name="dep-once", task_type="noop", owner_id=owner_id)
+        db.add(dep)
+        await db.flush()
+        job = Job(name="child-once", task_type="noop", owner_id=owner_id)
+        db.add(job)
+        await db.flush()
+        db.add(JobDependency(job_id=job.id, depends_on_job_id=dep.id))
+        sched = JobSchedule(
+            job_id=job.id, kind=ScheduleKind.ONCE, timezone="UTC", enabled=True,
+            next_run_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        db.add(sched)
+        await db.commit()
+        sched_id = sched.id
+
+    async with SessionLocal() as db:
+        stats = await scan_due(db)
+    assert stats["skipped_deps"] == 1
+
+    async with SessionLocal() as db:
+        sched = await db.get(JobSchedule, sched_id)
+        # still enabled and scheduled in the near future (throttled retry)
+        assert sched.enabled is True
+        assert sched.next_run_at is not None
+        assert sched.next_run_at > datetime.now(UTC)
+        execs = (
+            await db.execute(select(JobExecution).where(JobExecution.schedule_id == sched_id))
+        ).scalars().all()
+        assert execs == []
+
+
+@pytest.mark.asyncio
 async def test_outbox_publisher_marks_published_on_confirm():
     async with SessionLocal() as db:
         job = Job(name="j", task_type="noop", owner_id=await _owner_id())

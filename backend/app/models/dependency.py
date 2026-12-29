@@ -1,7 +1,12 @@
+from typing import TYPE_CHECKING
+
 from sqlalchemy import ForeignKey, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.job import Job
 
 
 class JobDependency(Base):
@@ -16,3 +21,4 @@ class JobDependency(Base):
     depends_on_job_id: Mapped[int] = mapped_column(
         ForeignKey("jobs.id", ondelete="CASCADE"), index=True
     )
+    depends_on_job: Mapped["Job"] = relationship(foreign_keys=[depends_on_job_id])

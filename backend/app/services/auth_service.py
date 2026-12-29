@@ -15,6 +15,15 @@ async def get_user_by_id(db: AsyncSession, user_id: int) -> User | None:
     return await db.get(User, user_id)
 
 
+async def get_user_by_id_locked(db: AsyncSession, user_id: int) -> User | None:
+    """Row-locked fetch for refresh-token rotation — serializes concurrent
+    refreshes so two requests can't both pass the hash check and mint two
+    valid token pairs."""
+    return (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
+
+
 async def user_count(db: AsyncSession) -> int:
     return (await db.execute(select(func.count(User.id)))).scalar_one()
 

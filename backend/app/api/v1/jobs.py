@@ -1,8 +1,9 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.deps import get_current_user, require_role
 from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
@@ -12,6 +13,8 @@ from app.models.execution import JobExecution
 from app.models.job import Job
 from app.models.user import User
 from app.schemas.job import (
+    DependencyCreate,
+    DependencyOut,
     ExecutionOut,
     JobCreate,
     JobListItem,
@@ -159,9 +162,9 @@ async def job_executions(
     _job_or_404(await job_service.get_job(db, job_id))
     total = (
         await db.execute(
-            select(JobExecution.id).where(JobExecution.job_id == job_id)
+            select(func.count(JobExecution.id)).where(JobExecution.job_id == job_id)
         )
-    ).all()
+    ).scalar_one()
     rows = (
         await db.execute(
             select(JobExecution)
@@ -173,5 +176,61 @@ async def job_executions(
     ).scalars().all()
     return Page(
         data=[ExecutionOut.model_validate(e) for e in rows],
-        meta=PageMeta(page=page, page_size=page_size, total=len(total)),
+        meta=PageMeta(page=page, page_size=page_size, total=total),
     )
+
+
+# ---- Dependencies ----
+
+
+@router.get("/{job_id}/dependencies", response_model=list[DependencyOut])
+async def list_dependencies(
+    job_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    from app.models.dependency import JobDependency
+
+    _job_or_404(await job_service.get_job(db, job_id))
+    rows = (
+        await db.execute(
+            select(JobDependency)
+            .where(JobDependency.job_id == job_id)
+            .options(selectinload(JobDependency.depends_on_job))
+            .order_by(JobDependency.id)
+        )
+    ).scalars().all()
+    out = []
+    for d in rows:
+        item = DependencyOut.model_validate(d)
+        item.depends_on_name = d.depends_on_job.name if d.depends_on_job else None
+        out.append(item)
+    return out
+
+
+@router.post("/{job_id}/dependencies", response_model=DependencyOut, status_code=201)
+async def add_dependency(
+    job_id: int,
+    data: DependencyCreate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(operator),
+):
+    from app.services import dependency_service
+
+    dep = await dependency_service.add_dependency(db, job_id, data.depends_on_job_id)
+    out = DependencyOut.model_validate(dep)
+    dep_job = await db.get(Job, dep.depends_on_job_id)
+    out.depends_on_name = dep_job.name if dep_job else None
+    return out
+
+
+@router.delete("/{job_id}/dependencies/{depends_on_job_id}", status_code=204)
+async def remove_dependency(
+    job_id: int,
+    depends_on_job_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(operator),
+):
+    from app.services import dependency_service
+
+    await dependency_service.remove_dependency(db, job_id, depends_on_job_id)

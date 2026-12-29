@@ -6,11 +6,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_role
 from app.core.exceptions import AppError, NotFoundError
 from app.core.logging import get_logger
 from app.db.session import get_db
-from app.models.enums import ExecutionStatus
+from app.models.enums import ExecutionStatus, UserRole
 from app.models.execution import JobExecution
 from app.models.user import User
 from app.models.worker import Worker
@@ -184,10 +184,13 @@ async def platform_summary(
     ).scalar_one()
 
     queue = None
+    pub = BrokerPublisher()
     try:
-        queue = await BrokerPublisher().queue_stats(TASKS_QUEUE)
+        queue = await pub.queue_stats(TASKS_QUEUE)
     except Exception as exc:
         logger.debug("queue_stats_unavailable", error=str(exc))
+    finally:
+        await pub.close()
 
     recent = (
         await db.execute(
@@ -259,7 +262,7 @@ async def list_logs(
 async def cancel_execution(
     execution_id: int,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
 ):
     """Cancel an execution.
 
@@ -303,6 +306,8 @@ async def list_queues_all(_: User = Depends(get_current_user)):
             dlq = {"name": DLQ_QUEUE, "messages": 0, "consumers": 0}
     except Exception as exc:
         raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
+    finally:
+        await pub.close()
     return {"data": [tasks, dlq]}
 
 
@@ -320,6 +325,10 @@ async def stream_events(
     from app.broker.publisher import TASKS_QUEUE, BrokerPublisher
     from app.db.session import SessionLocal
     from app.models.enums import WorkerStatus
+
+    # One broker connection per SSE client for the life of the stream —
+    # creating one per 2s snapshot would churn AMQP connections.
+    pub = BrokerPublisher()
 
     async def snapshot() -> dict:
         async with SessionLocal() as db:
@@ -350,14 +359,11 @@ async def stream_events(
                 await db.execute(select(func.count(Worker.id)))
             ).scalar_one()
         queue_msgs = 0
-        pub = BrokerPublisher()
         try:
             stats = await pub.queue_stats(TASKS_QUEUE)
             queue_msgs = stats["messages"]
         except Exception:
             logger.debug("sse_queue_stats_failed")
-        finally:
-            await pub.close()
         return {
             "executions_by_status": {k.value: v for k, v in exec_counts.items()},
             "recent": [
@@ -376,23 +382,26 @@ async def stream_events(
 
     async def gen():
         last_sig = ""
-        while True:
-            if await request.is_disconnected():
-                break
-            try:
-                data = await snapshot()
-                sig = json.dumps(data, sort_keys=True)
-                if sig != last_sig:
-                    last_sig = sig
-                    yield f"data: {sig}\n\n"
-                else:
-                    yield ": hb\n\n"
-            except asyncio.CancelledError:
-                break
-            except Exception:
-                logger.exception("sse_snapshot_failed")
-                yield ": error\n\n"
-            await asyncio.sleep(2)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    data = await snapshot()
+                    sig = json.dumps(data, sort_keys=True)
+                    if sig != last_sig:
+                        last_sig = sig
+                        yield f"data: {sig}\n\n"
+                    else:
+                        yield ": hb\n\n"
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    logger.exception("sse_snapshot_failed")
+                    yield ": error\n\n"
+                await asyncio.sleep(2)
+        finally:
+            await pub.close()
 
     return StreamingResponse(
         gen(),
@@ -406,12 +415,17 @@ async def stream_events(
 
 
 @queues_router.post("/dlq/replay")
-async def replay_dead_letters(_: User = Depends(get_current_user)):
+async def replay_dead_letters(
+    _: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+):
     """Republish all dead-lettered messages back onto the tasks queue."""
     from app.broker.publisher import BrokerPublisher
 
+    pub = BrokerPublisher()
     try:
-        n = await BrokerPublisher().replay_dlq()
+        n = await pub.replay_dlq()
     except Exception as exc:
         raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
+    finally:
+        await pub.close()
     return {"replayed": n}

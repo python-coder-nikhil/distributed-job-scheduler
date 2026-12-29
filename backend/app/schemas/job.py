@@ -124,6 +124,19 @@ class JobUpdate(BaseModel):
     status: JobStatus | None = None
 
 
+class DependencyCreate(BaseModel):
+    depends_on_job_id: int = Field(gt=0)
+
+
+class DependencyOut(BaseModel):
+    id: int
+    job_id: int
+    depends_on_job_id: int
+    depends_on_name: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class JobOut(BaseModel):
     id: int
     name: str
@@ -139,6 +152,7 @@ class JobOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     schedules: list[ScheduleOut] = []
+    dependencies: list[DependencyOut] = []
 
     model_config = {"from_attributes": True}
 

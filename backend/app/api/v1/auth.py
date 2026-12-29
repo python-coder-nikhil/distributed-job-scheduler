@@ -55,7 +55,7 @@ async def refresh(data: RefreshIn, db: AsyncSession = Depends(get_db)):
         user_id = int(payload["sub"])
     except (KeyError, ValueError) as exc:
         raise UnauthorizedError("Malformed token") from exc
-    user = await auth_service.get_user_by_id(db, user_id)
+    user = await auth_service.get_user_by_id_locked(db, user_id)
     if user is None or not user.is_active:
         raise UnauthorizedError("User not found or inactive")
     # Verify the presented token matches the stored hash (rotation check)

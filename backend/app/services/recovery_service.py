@@ -148,10 +148,49 @@ async def prune_outbox(db: AsyncSession, older_than_days: int = 7) -> int:
     return res.rowcount or 0
 
 
+async def prune_heartbeats(db: AsyncSession, older_than_days: int = 7) -> int:
+    """Heartbeats are written every worker_heartbeat_interval seconds per
+    worker — without pruning the table grows ~8.6k rows/day/worker."""
+    from sqlalchemy import delete
+
+    from app.models.heartbeat import WorkerHeartbeat
+
+    cutoff = datetime.now(UTC) - timedelta(days=older_than_days)
+    res = await db.execute(
+        delete(WorkerHeartbeat).where(WorkerHeartbeat.timestamp < cutoff)
+    )
+    if res.rowcount:
+        await db.commit()
+        logger.info("heartbeats_pruned", count=res.rowcount)
+    return res.rowcount or 0
+
+
+async def prune_logs(db: AsyncSession, older_than_days: int = 30) -> int:
+    """Job logs are append-only audit data; keep 30 days by default."""
+    from sqlalchemy import delete
+
+    from app.models.log import JobLog
+
+    cutoff = datetime.now(UTC) - timedelta(days=older_than_days)
+    res = await db.execute(delete(JobLog).where(JobLog.timestamp < cutoff))
+    if res.rowcount:
+        await db.commit()
+        logger.info("logs_pruned", count=res.rowcount)
+    return res.rowcount or 0
+
+
 async def run_recovery(db: AsyncSession) -> dict[str, int]:
     leases = await recover_expired_leases(db)
     stale = await mark_stale_workers(db)
     pruned = await prune_outbox(db)
+    heartbeats_pruned = await prune_heartbeats(db)
+    logs_pruned = await prune_logs(db)
     if leases["requeued"] or leases["failed"] or stale or pruned:
         logger.info("recovery_run", **leases, stale_workers=stale, outbox_pruned=pruned)
-    return {**leases, "stale_workers": stale, "outbox_pruned": pruned}
+    return {
+        **leases,
+        "stale_workers": stale,
+        "outbox_pruned": pruned,
+        "heartbeats_pruned": heartbeats_pruned,
+        "logs_pruned": logs_pruned,
+    }

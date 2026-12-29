@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.dependency import JobDependency
 from app.models.enums import ExecutionStatus, JobStatus
 from app.models.execution import JobExecution
 from app.models.job import Job
@@ -53,11 +54,22 @@ def _schedule_from(s: ScheduleCreate, job_id: int) -> JobSchedule:
 
 
 async def get_job(db: AsyncSession, job_id: int) -> Job | None:
-    return (
+    job = (
         await db.execute(
-            select(Job).where(Job.id == job_id).options(selectinload(Job.schedules))
+            select(Job)
+            .where(Job.id == job_id)
+            .options(
+                selectinload(Job.schedules),
+                selectinload(Job.dependencies).selectinload(
+                    JobDependency.depends_on_job
+                ),
+            )
         )
     ).scalar_one_or_none()
+    if job is not None:
+        for dep in job.dependencies:
+            dep.depends_on_name = dep.depends_on_job.name if dep.depends_on_job else None  # type: ignore[attr-defined]
+    return job
 
 
 JOB_SORT_FIELDS = {

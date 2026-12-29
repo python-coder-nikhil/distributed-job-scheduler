@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { refreshAccessToken } from "@/lib/api";
 
 export interface LiveSnapshot {
   executions_by_status: Record<string, number>;
@@ -26,12 +27,21 @@ export function useLiveEvents() {
     let retryMs = 1000;
 
     async function connect() {
-      const token = localStorage.getItem("access_token");
+      let token = localStorage.getItem("access_token");
       if (!token) return;
       try {
-        const res = await fetch("/api/v1/events", {
+        let res = await fetch("/api/v1/events", {
           headers: { Authorization: `Bearer ${token}` },
         });
+        if (res.status === 401) {
+          // Access token expired — refresh once, then reconnect. Without
+          // this the stream retries forever with a dead token.
+          token = await refreshAccessToken();
+          if (!token) return;
+          res = await fetch("/api/v1/events", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
         if (!res.ok || !res.body) throw new Error(`SSE ${res.status}`);
         retryMs = 1000;
         const reader = res.body.getReader();

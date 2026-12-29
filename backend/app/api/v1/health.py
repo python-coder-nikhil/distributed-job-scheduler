@@ -28,7 +28,11 @@ async def ready(db: AsyncSession = Depends(get_db)) -> dict:
     try:
         from app.broker.publisher import BrokerPublisher
 
-        await BrokerPublisher().queue_stats()
+        pub = BrokerPublisher()
+        try:
+            await pub.queue_stats()
+        finally:
+            await pub.close()
         checks["rabbitmq"] = "up"
     except Exception:
         checks["rabbitmq"] = "down"

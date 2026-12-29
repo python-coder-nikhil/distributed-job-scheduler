@@ -9,6 +9,7 @@ from app.models.enums import JobStatus
 from app.models.user import TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.dependency import JobDependency
     from app.models.execution import JobExecution
     from app.models.schedule import JobSchedule
 
@@ -36,4 +37,9 @@ class Job(Base, TimestampMixin):
     )
     executions: Mapped[list["JobExecution"]] = relationship(
         back_populates="job", cascade="all, delete-orphan"
+    )
+    # Outgoing dependency edges: jobs this job depends on.
+    dependencies: Mapped[list["JobDependency"]] = relationship(
+        foreign_keys="JobDependency.job_id",
+        cascade="all, delete-orphan",
     )

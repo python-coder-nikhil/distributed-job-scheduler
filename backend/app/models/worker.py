@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import JSON, DateTime, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base
+from app.db.base import Base, utcnow
 from app.db.types import pg_enum
 from app.models.enums import WorkerStatus
 from app.models.user import TimestampMixin
@@ -25,7 +25,7 @@ class Worker(Base, TimestampMixin):
     total_processed: Mapped[int] = mapped_column(default=0, server_default="0")
     total_failed: Mapped[int] = mapped_column(default=0, server_default="0")
     started_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.utcnow, server_default=func.now()
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
     )
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True

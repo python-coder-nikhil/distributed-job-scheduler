@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Play, Pause, RefreshCw, Ban, Trash2 } from "lucide-react";
+import { ArrowLeft, Play, Pause, RefreshCw, Ban, Trash2, Link2, Unlink } from "lucide-react";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { Execution, Job, Page } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, StatusBadge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
@@ -31,6 +32,7 @@ export function JobDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [depId, setDepId] = useState("");
 
   const jobQuery = useQuery<Job>({
     queryKey: ["job", jobId],
@@ -59,6 +61,19 @@ export function JobDetailPage() {
       toast.success(v.action === "delete" ? "Job deleted" : `Job ${v.action}d`.replace("executed", "executed"));
       if (v.action === "delete") navigate("/jobs");
       else invalidate();
+    },
+    onError: (e) => toast.error(apiErrorMessage(e)),
+  });
+
+  const depMutation = useMutation({
+    mutationFn: async (v: { add?: number; remove?: number }) => {
+      if (v.add) return api.post(`/jobs/${jobId}/dependencies`, { depends_on_job_id: v.add });
+      return api.delete(`/jobs/${jobId}/dependencies/${v.remove}`);
+    },
+    onSuccess: (_d, v) => {
+      toast.success(v.add ? "Dependency added" : "Dependency removed");
+      setDepId("");
+      invalidate();
     },
     onError: (e) => toast.error(apiErrorMessage(e)),
   });
@@ -133,6 +148,7 @@ export function JobDetailPage() {
           </CardContent>
         </Card>
 
+        <div className="space-y-4">
         <Card>
           <CardHeader><CardTitle>Schedules</CardTitle></CardHeader>
           <CardContent>
@@ -158,6 +174,58 @@ export function JobDetailPage() {
             )}
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Link2 className="size-4" /> Dependencies</CardTitle>
+            <CardDescription>Runs only after these jobs succeed</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {(job.dependencies ?? []).length === 0 ? (
+              <p className="text-sm text-[var(--text-muted)]">No dependencies.</p>
+            ) : (
+              <ul className="space-y-2">
+                {(job.dependencies ?? []).map((d) => (
+                  <li key={d.id} className="flex items-center justify-between rounded-lg border border-[var(--border)] px-3 py-2 text-sm">
+                    <Link to={`/jobs/${d.depends_on_job_id}`} className="font-medium text-[var(--primary)] hover:underline">
+                      {d.depends_on_name ?? `#${d.depends_on_job_id}`}
+                    </Link>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      disabled={depMutation.isPending}
+                      onClick={() => depMutation.mutate({ remove: d.depends_on_job_id })}
+                      aria-label={`Remove dependency ${d.depends_on_name ?? d.depends_on_job_id}`}
+                    >
+                      <Unlink className="size-3.5" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = Number(depId);
+                if (Number.isInteger(n) && n > 0) depMutation.mutate({ add: n });
+              }}
+            >
+              <Input
+                value={depId}
+                onChange={(e) => setDepId(e.target.value)}
+                placeholder="Job ID to depend on"
+                inputMode="numeric"
+                className="h-8 text-sm"
+              />
+              <Button type="submit" size="sm" variant="outline" disabled={depMutation.isPending || !depId}>
+                Add
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+        </div>
       </div>
 
       <Card>
