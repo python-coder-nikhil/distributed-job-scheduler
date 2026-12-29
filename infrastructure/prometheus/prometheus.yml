@@ -7,3 +7,8 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["api:8000"]
+    # If METRICS_TOKEN is set on the api service, uncomment and provide the
+    # token via a mounted file (never commit the token itself):
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/metrics_token

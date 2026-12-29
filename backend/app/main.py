@@ -59,7 +59,11 @@ def create_app() -> FastAPI:
         return response
 
     @app.get("/metrics", include_in_schema=False)
-    async def metrics() -> Response:
+    async def metrics(request: Request) -> Response:
+        if settings.metrics_token:
+            auth = request.headers.get("authorization", "")
+            if auth != f"Bearer {settings.metrics_token}":
+                return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
         from app.monitoring import render_metrics
 
         body, content_type = await render_metrics()

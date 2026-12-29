@@ -2,9 +2,19 @@
 
 A production-grade, independently developed alternative to Celery + Airflow: a distributed job scheduling platform with a custom scheduling engine, RabbitMQ-based task distribution, distributed Python workers, PostgreSQL persistence, and a React/TypeScript admin dashboard.
 
-> Status: **Phase 7 – Observability (verified)**. All core phases complete: auth + RBAC, jobs/schedules CRUD, scheduler engine with outbox dispatch, distributed workers with retries/DLQ/crash-recovery/cancellation, Prometheus metrics + Grafana dashboards + SSE live updates. See `docs/ARCHITECTURE.md`.
+> Status: **complete — all 9 phases delivered and verified**. Auth + RBAC, jobs/schedules CRUD, scheduler engine with outbox dispatch, distributed workers with retries/DLQ/crash-recovery/cancellation, Prometheus metrics + Grafana dashboards + SSE live updates, full test suite (62 pytest + 8 Playwright E2E + load tests), CI pipeline, and production deployment docs. See `docs/ARCHITECTURE.md` and `docs/DEPLOYMENT.md`.
 
-## Architecture (planned)
+## Screenshots
+
+| Dashboard | Jobs | Executions | Workers |
+|---|---|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Jobs](docs/screenshots/jobs.png) | ![Executions](docs/screenshots/executions.png) | ![Workers](docs/screenshots/workers.png) |
+
+| Schedules | Analytics | Queues | Login |
+|---|---|---|---|
+| ![Schedules](docs/screenshots/schedules.png) | ![Analytics](docs/screenshots/analytics.png) | ![Queues](docs/screenshots/queues.png) | ![Login](docs/screenshots/login.png) |
+
+## Architecture
 
 ```
 React SPA ──REST──▶ FastAPI ──▶ PostgreSQL
@@ -71,6 +81,30 @@ DJS_LOAD_EMAIL=you@example.com DJS_LOAD_PASSWORD=secret \
     --host http://localhost:8000   # Locust load test
 ```
 
+## Production deployment
+
+```bash
+cp .env.example .env   # set real secrets — see docs/DEPLOYMENT.md
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+See `docs/DEPLOYMENT.md` for secrets management, TLS, scaling, health checks,
+and backup/DR procedures.
+
+## Benchmarks (measured, local Docker stack)
+
+`scripts/load_test.py`, 50 concurrent workers × 50 requests (2,500 total)
+mixed read/write workload against the compose stack (api + Postgres +
+RabbitMQ + worker, single replica each, Apple Silicon laptop):
+
+- **Throughput:** ~158 req/s
+- **Latency:** p50 ≈ 233 ms, p95 ≈ 642 ms, p99 ≈ 733 ms
+- **Errors:** 0 / 2,500
+
+These are real measured numbers for this environment only — re-run the load
+test in your target environment before quoting them.
+
 ## Roadmap
 
-Phases 1–8 complete. Remaining: Phase 9 production hardening (deployment, secrets management, backup/DR).
+All phases complete. See `docs/ARCHITECTURE.md` for the phase-by-phase status
+table and known limitations.

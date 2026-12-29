@@ -19,6 +19,10 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
     auth_rate_limit: str = "10/minute"
+    # Optional bearer token guarding GET /metrics. When unset the endpoint is
+    # open (dev default) — set it in production and configure Prometheus with
+    # `bearer_token` in the scrape config.
+    metrics_token: str | None = None
 
     worker_concurrency: int = 4
     worker_heartbeat_interval: int = 10
