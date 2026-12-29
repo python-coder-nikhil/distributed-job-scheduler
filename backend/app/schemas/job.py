@@ -190,6 +190,17 @@ class WorkerOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class LogOut(BaseModel):
+    id: int
+    execution_id: int
+    job_id: int
+    level: str
+    message: str
+    timestamp: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class PageMeta(BaseModel):
     page: int
     page_size: int

@@ -31,7 +31,7 @@ export function WorkersPage() {
           <div className="p-12 text-center">
             <p className="font-medium text-[var(--text)]">No workers registered</p>
             <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Workers register themselves via heartbeat when the worker service starts (Phase 5).
+              Workers register themselves via heartbeat when the worker service starts.
             </p>
           </div>
         ) : (

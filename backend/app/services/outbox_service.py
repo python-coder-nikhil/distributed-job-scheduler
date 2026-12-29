@@ -4,11 +4,13 @@ them published after a broker confirm."""
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.broker.publisher import BrokerPublisher
 from app.core.logging import get_logger
+from app.models.enums import ExecutionStatus
+from app.models.execution import JobExecution
 from app.models.outbox import OutboxEvent
 
 logger = get_logger("outbox")
@@ -47,6 +49,22 @@ async def publish_pending(db: AsyncSession, publisher: BrokerPublisher, limit: i
             # dead broker, remaining events retry next tick.
             break
         event.published_at = datetime.now(UTC)
+        if event.event_type == "task.dispatch":
+            # Broker confirmed — the task is now genuinely queued. Guard on
+            # claimable statuses so we never downgrade RUNNING/SUCCEEDED.
+            await db.execute(
+                update(JobExecution)
+                .where(
+                    JobExecution.id == event.aggregate_id,
+                    JobExecution.status.in_(
+                        [ExecutionStatus.PENDING, ExecutionStatus.RETRYING]
+                    ),
+                )
+                .values(
+                    status=ExecutionStatus.QUEUED,
+                    queued_at=datetime.now(UTC),
+                )
+            )
         published += 1
     if published:
         await db.commit()

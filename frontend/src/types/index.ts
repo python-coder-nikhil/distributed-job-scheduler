@@ -103,3 +103,36 @@ export interface Page<T> {
   data: T[];
   meta: PageMeta;
 }
+
+export interface HourlyPoint {
+  hour: string;
+  count: number;
+}
+
+export interface PlatformSummary {
+  jobs: { total: number; active: number; paused: number; disabled: number };
+  executions: {
+    total: number;
+    by_status: Record<string, number>;
+    last_24h: Record<string, number>;
+  };
+  workers: { total: number; online: number };
+  queue: QueueStats | null;
+  hourly: HourlyPoint[];
+  recent_executions: Execution[];
+}
+
+export interface LogEntry {
+  id: number;
+  execution_id: number;
+  job_id: number;
+  level: string;
+  message: string;
+  timestamp: string;
+}
+
+export interface ReadinessResponse {
+  status: string;
+  environment: string;
+  checks: Record<string, string>;
+}

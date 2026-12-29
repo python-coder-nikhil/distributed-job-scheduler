@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { api, apiErrorMessage } from "@/lib/api";
@@ -15,8 +16,9 @@ const STATUSES: ExecutionStatus[] = [
 ];
 
 export function ExecutionsPage() {
+  const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(searchParams.get("status") ?? "");
 
   const query = useQuery<Page<Execution>>({
     queryKey: ["executions", page, status],

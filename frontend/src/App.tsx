@@ -12,6 +12,9 @@ import { ExecutionsPage } from "@/pages/ExecutionsPage";
 import { WorkersPage } from "@/pages/WorkersPage";
 import { SchedulesPage } from "@/pages/SchedulesPage";
 import { QueuesPage } from "@/pages/QueuesPage";
+import { LogsPage } from "@/pages/LogsPage";
+import { HealthPage } from "@/pages/HealthPage";
+import { AnalyticsPage } from "@/pages/AnalyticsPage";
 
 export default function App() {
   return (
@@ -29,9 +32,9 @@ export default function App() {
             <Route path="executions" element={<ExecutionsPage />} />
             <Route path="workers" element={<WorkersPage />} />
             <Route path="queues" element={<QueuesPage />} />
-            <Route path="analytics" element={<PlaceholderPage path="/analytics" />} />
-            <Route path="logs" element={<PlaceholderPage path="/logs" />} />
-            <Route path="health" element={<PlaceholderPage path="/health" />} />
+            <Route path="analytics" element={<AnalyticsPage />} />
+            <Route path="logs" element={<LogsPage />} />
+            <Route path="health" element={<HealthPage />} />
             <Route path="settings" element={<PlaceholderPage path="/settings" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

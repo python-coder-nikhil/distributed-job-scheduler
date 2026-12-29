@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
 from app.core.exceptions import AppError, NotFoundError
+from app.core.logging import get_logger
 from app.db.session import get_db
 from app.models.enums import ExecutionStatus
 from app.models.execution import JobExecution
@@ -13,6 +14,8 @@ from app.schemas.job import ExecutionOut, Page, PageMeta, WorkerOut
 
 executions_router = APIRouter(prefix="/executions", tags=["executions"])
 workers_router = APIRouter(prefix="/workers", tags=["workers"])
+
+logger = get_logger("monitoring")
 
 
 @executions_router.get("/", response_model=Page)
@@ -65,7 +68,12 @@ async def list_workers(
 ):
     total = (await db.execute(select(func.count(Worker.id)))).scalar_one()
     rows = (
-        await db.execute(Worker.__table__.select().limit(page_size).offset((page - 1) * page_size))
+        await db.execute(
+            Worker.__table__.select()
+            .order_by(Worker.last_heartbeat_at.desc().nulls_last())
+            .limit(page_size)
+            .offset((page - 1) * page_size)
+        )
     ).mappings().all()
     return Page(
         data=[WorkerOut.model_validate(dict(r)) for r in rows],
@@ -98,3 +106,157 @@ async def list_queues(_: User = Depends(get_current_user)):
     except Exception as exc:
         raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
     return {"data": [stats]}
+
+
+summary_router = APIRouter(prefix="/summary", tags=["monitoring"])
+logs_router = APIRouter(prefix="/logs", tags=["logs"])
+
+
+@summary_router.get("")
+async def platform_summary(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Aggregated stats for the dashboard: entity counts, 24h execution
+    outcomes, hourly execution trend, worker/queue live state, and the 8
+    most recent executions."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.broker.publisher import TASKS_QUEUE, BrokerPublisher
+    from app.models.enums import JobStatus, WorkerStatus
+    from app.models.job import Job
+
+    now = datetime.now(UTC)
+    day_ago = now - timedelta(hours=24)
+
+    jobs_by_status = dict(
+        (
+            await db.execute(
+                select(Job.status, func.count(Job.id)).group_by(Job.status)
+            )
+        ).all()
+    )
+    jobs_total = sum(jobs_by_status.values())
+
+    exec_by_status = dict(
+        (
+            await db.execute(
+                select(JobExecution.status, func.count(JobExecution.id)).group_by(
+                    JobExecution.status
+                )
+            )
+        ).all()
+    )
+    exec_total = sum(exec_by_status.values())
+
+    last_24h_rows = (
+        await db.execute(
+            select(JobExecution.status, func.count(JobExecution.id))
+            .where(JobExecution.created_at >= day_ago)
+            .group_by(JobExecution.status)
+        )
+    ).all()
+    last_24h = {k.value: v for k, v in last_24h_rows}
+
+    # Hourly execution counts for the last 24h (for trend charts)
+    recent_execs = (
+        await db.execute(
+            select(JobExecution.created_at)
+            .where(JobExecution.created_at >= day_ago)
+            .order_by(JobExecution.created_at)
+        )
+    ).scalars().all()
+    buckets: dict[str, int] = {}
+    for ts in recent_execs:
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=UTC)
+        key = ts.replace(minute=0, second=0, microsecond=0).isoformat()
+        buckets[key] = buckets.get(key, 0) + 1
+    hourly = []
+    for i in range(25):
+        hour = (day_ago + timedelta(hours=i)).replace(
+            minute=0, second=0, microsecond=0
+        )
+        hourly.append({"hour": hour.isoformat(), "count": buckets.get(hour.isoformat(), 0)})
+
+    workers_total = (
+        await db.execute(select(func.count(Worker.id)))
+    ).scalar_one()
+    workers_online = (
+        await db.execute(
+            select(func.count(Worker.id)).where(
+                Worker.status.in_([WorkerStatus.ONLINE, WorkerStatus.BUSY])
+            )
+        )
+    ).scalar_one()
+
+    queue = None
+    try:
+        queue = await BrokerPublisher().queue_stats(TASKS_QUEUE)
+    except Exception as exc:
+        logger.debug("queue_stats_unavailable", error=str(exc))
+
+    recent = (
+        await db.execute(
+            select(JobExecution)
+            .order_by(JobExecution.id.desc())
+            .limit(8)
+        )
+    ).scalars().all()
+
+    return {
+        "jobs": {
+            "total": jobs_total,
+            "active": jobs_by_status.get(JobStatus.ACTIVE, 0),
+            "paused": jobs_by_status.get(JobStatus.PAUSED, 0),
+            "disabled": jobs_by_status.get(JobStatus.DISABLED, 0),
+        },
+        "executions": {
+            "total": exec_total,
+            "by_status": {k.value: v for k, v in exec_by_status.items()},
+            "last_24h": last_24h,
+        },
+        "workers": {"total": workers_total, "online": workers_online},
+        "queue": queue,
+        "hourly": hourly,
+        "recent_executions": [ExecutionOut.model_validate(e) for e in recent],
+    }
+
+
+@logs_router.get("/", response_model=Page)
+async def list_logs(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    level: str | None = None,
+    job_id: int | None = None,
+    execution_id: int | None = None,
+):
+    from app.models.log import JobLog
+    from app.schemas.job import LogOut
+
+    stmt = select(JobLog)
+    count_stmt = select(func.count(JobLog.id))
+    if level:
+        stmt = stmt.where(JobLog.level == level)
+        count_stmt = count_stmt.where(JobLog.level == level)
+    if job_id:
+        stmt = stmt.where(JobLog.job_id == job_id)
+        count_stmt = count_stmt.where(JobLog.job_id == job_id)
+    if execution_id:
+        stmt = stmt.where(JobLog.execution_id == execution_id)
+        count_stmt = count_stmt.where(JobLog.execution_id == execution_id)
+
+    total = (await db.execute(count_stmt)).scalar_one()
+    rows = (
+        await db.execute(
+            stmt.order_by(JobLog.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
+    return Page(
+        data=[LogOut.model_validate(r) for r in rows],
+        meta=PageMeta(page=page, page_size=page_size, total=total),
+    )
