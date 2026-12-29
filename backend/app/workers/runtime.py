@@ -366,6 +366,17 @@ class WorkerRuntime:
             else:
                 ex.status = ExecutionStatus.FAILED
                 ex.lease_expires_at = None
+                from app.models.enums import NotificationType
+                from app.services.notification_service import notify
+
+                await notify(
+                    db,
+                    NotificationType.DLQ,
+                    f"Job '{job.name}' failed permanently",
+                    f"Execution {ex.id} exhausted {ex.max_attempts} attempts and was "
+                    f"dead-lettered to tasks.dlq: {error[:300]}",
+                    link="/queues",
+                )
             await self._bump_worker(db, ok=False)
             await db.commit()
         outcome = "retrying" if retry else "failed"

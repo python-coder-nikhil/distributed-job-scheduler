@@ -1,4 +1,8 @@
-from fastapi import APIRouter, Depends, Query
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,6 +102,7 @@ queues_router = APIRouter(prefix="/queues", tags=["queues"])
 
 summary_router = APIRouter(prefix="/summary", tags=["monitoring"])
 logs_router = APIRouter(prefix="/logs", tags=["logs"])
+events_router = APIRouter(prefix="/events", tags=["events"])
 
 
 @summary_router.get("")
@@ -299,6 +304,105 @@ async def list_queues_all(_: User = Depends(get_current_user)):
     except Exception as exc:
         raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
     return {"data": [tasks, dlq]}
+
+
+@events_router.get("")
+async def stream_events(
+    request: Request,
+    _: User = Depends(get_current_user),
+):
+    """Server-Sent Events stream for live dashboard updates.
+
+    Polls Postgres every 2s and emits a compact snapshot (execution status
+    counts, recent executions, worker/queue state) only when it changes —
+    works across api/worker/scheduler processes since it reads shared state.
+    """
+    from app.broker.publisher import TASKS_QUEUE, BrokerPublisher
+    from app.db.session import SessionLocal
+    from app.models.enums import WorkerStatus
+
+    async def snapshot() -> dict:
+        async with SessionLocal() as db:
+            exec_counts = dict(
+                (
+                    await db.execute(
+                        select(JobExecution.status, func.count(JobExecution.id)).group_by(
+                            JobExecution.status
+                        )
+                    )
+                ).all()
+            )
+            recent = (
+                await db.execute(
+                    select(JobExecution)
+                    .order_by(JobExecution.id.desc())
+                    .limit(8)
+                )
+            ).scalars().all()
+            workers_online = (
+                await db.execute(
+                    select(func.count(Worker.id)).where(
+                        Worker.status.in_([WorkerStatus.ONLINE, WorkerStatus.BUSY])
+                    )
+                )
+            ).scalar_one()
+            workers_total = (
+                await db.execute(select(func.count(Worker.id)))
+            ).scalar_one()
+        queue_msgs = 0
+        pub = BrokerPublisher()
+        try:
+            stats = await pub.queue_stats(TASKS_QUEUE)
+            queue_msgs = stats["messages"]
+        except Exception:
+            logger.debug("sse_queue_stats_failed")
+        finally:
+            await pub.close()
+        return {
+            "executions_by_status": {k.value: v for k, v in exec_counts.items()},
+            "recent": [
+                {
+                    "id": e.id,
+                    "job_id": e.job_id,
+                    "status": e.status.value,
+                    "attempt": e.attempt,
+                    "finished_at": e.finished_at.isoformat() if e.finished_at else None,
+                }
+                for e in recent
+            ],
+            "workers": {"online": workers_online, "total": workers_total},
+            "queue_messages": queue_msgs,
+        }
+
+    async def gen():
+        last_sig = ""
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                data = await snapshot()
+                sig = json.dumps(data, sort_keys=True)
+                if sig != last_sig:
+                    last_sig = sig
+                    yield f"data: {sig}\n\n"
+                else:
+                    yield ": hb\n\n"
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("sse_snapshot_failed")
+                yield ": error\n\n"
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 @queues_router.post("/dlq/replay")

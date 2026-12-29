@@ -2,7 +2,7 @@
 
 A production-grade, independently developed alternative to Celery + Airflow: a distributed job scheduling platform with a custom scheduling engine, RabbitMQ-based task distribution, distributed Python workers, PostgreSQL persistence, and a React/TypeScript admin dashboard.
 
-> Status: **Phase 2 – Project Foundation (verified)**. Infrastructure, database schema (2 migrations, roundtrip-tested), API skeleton, and frontend app shell are in place and tested. Auth, job APIs, scheduler engine, workers, and monitoring land in subsequent phases.
+> Status: **Phase 7 – Observability (verified)**. All core phases complete: auth + RBAC, jobs/schedules CRUD, scheduler engine with outbox dispatch, distributed workers with retries/DLQ/crash-recovery/cancellation, Prometheus metrics + Grafana dashboards + SSE live updates. See `docs/ARCHITECTURE.md`.
 
 ## Architecture (planned)
 
@@ -33,6 +33,8 @@ docker compose up --build
 - Frontend (nginx-served production build): http://localhost:3000
 - API + OpenAPI docs: http://localhost:8000/api/docs
 - RabbitMQ management: http://localhost:15672 (djs/djs)
+- Prometheus: http://localhost:9091
+- Grafana (admin/admin): http://localhost:3001 — "Distributed Job Scheduler" dashboard pre-provisioned
 
 Local development:
 

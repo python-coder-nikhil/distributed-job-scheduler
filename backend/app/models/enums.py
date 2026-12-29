@@ -41,3 +41,10 @@ class LogLevel(str, enum.Enum):
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
+
+
+class NotificationType(str, enum.Enum):
+    FAILURE = "failure"
+    WORKER_OFFLINE = "worker_offline"
+    DLQ = "dlq"
+    INFO = "info"

@@ -1,4 +1,4 @@
-import { Bell, LogOut, Menu, Moon, Search, Sun, User } from "lucide-react";
+import { LogOut, Menu, Moon, Search, Sun, User } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/stores/auth";
 import { useThemeStore } from "@/stores/theme";
@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Breadcrumbs } from "./Breadcrumbs";
+import { NotificationsBell } from "./NotificationsBell";
 
 interface TopbarProps {
   onMenuClick: () => void;
@@ -58,10 +59,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
           {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </button>
 
-        <button className="relative rounded-lg p-2 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]">
-          <Bell className="size-4" />
-          <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-[var(--danger)]" />
-        </button>
+        <NotificationsBell />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

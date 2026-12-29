@@ -82,6 +82,16 @@ async def recover_expired_leases(db: AsyncSession) -> dict[str, int]:
             ex.lease_expires_at = None
             ex.error = (ex.error or "") + " | lease expired, attempts exhausted"[:3900]
             failed += 1
+            from app.models.enums import NotificationType
+            from app.services.notification_service import notify
+
+            await notify(
+                db,
+                NotificationType.FAILURE,
+                f"Execution {ex.id} failed after worker crash",
+                f"Job {ex.job_id}: lease expired with attempts exhausted.",
+                link=f"/jobs/{ex.job_id}",
+            )
             logger.error("lease_expired_failed", execution_id=ex.id)
 
     if rows:
@@ -104,6 +114,17 @@ async def mark_stale_workers(db: AsyncSession) -> int:
     for w in stale:
         w.status = WorkerStatus.OFFLINE
     if stale:
+        from app.models.enums import NotificationType
+        from app.services.notification_service import notify
+
+        for w in stale:
+            await notify(
+                db,
+                NotificationType.WORKER_OFFLINE,
+                f"Worker '{w.id}' went offline",
+                "Heartbeat lost — the worker may have crashed.",
+                link="/workers",
+            )
         await db.commit()
         logger.info("workers_marked_offline", count=len(stale))
     return len(stale)

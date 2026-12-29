@@ -14,6 +14,7 @@ from app.db.session import engine
 from app.main import app
 
 TABLES = [
+    "notifications",
     "job_logs",
     "job_executions",
     "job_dependencies",

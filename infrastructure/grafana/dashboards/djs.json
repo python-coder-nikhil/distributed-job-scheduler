@@ -1,0 +1,54 @@
+{
+  "title": "Distributed Job Scheduler",
+  "uid": "djs-main",
+  "tags": ["djs"],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Executions by status",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "djs_executions", "legendFormat": "{{status}}" }]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Execution outcomes (finished last 5m)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "djs_executions_finished_5m", "legendFormat": "{{result}}" }]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Queue depth",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "djs_queue_messages", "legendFormat": "{{queue}}" }]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Workers online",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "djs_workers_online" }],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "red" }, { "color": "green", "value": 1 }] } } }
+    },
+    {
+      "id": 5, "type": "stat", "title": "Unpublished outbox events",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "djs_outbox_unpublished" }]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "API request rate",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "sum by (route) (rate(djs_http_requests_total[5m]))", "legendFormat": "{{route}}" }]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Jobs by status",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "djs_jobs", "legendFormat": "{{status}}" }]
+    }
+  ],
+  "schemaVersion": 39
+}

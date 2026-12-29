@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -41,6 +41,26 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["x-request-id"] = request_id
         return response
+
+    @app.middleware("http")
+    async def metrics_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path != "/metrics":
+            from app.monitoring import http_requests_total
+
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", request.url.path)
+            http_requests_total.labels(
+                method=request.method, route=route_path, status=response.status_code
+            ).inc()
+        return response
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        from app.monitoring import render_metrics
+
+        body, content_type = await render_metrics()
+        return Response(content=body, media_type=content_type)
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
