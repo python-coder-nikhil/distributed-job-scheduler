@@ -57,6 +57,48 @@ class ScheduleOut(ScheduleCreate):
     model_config = {"from_attributes": True}
 
 
+class ScheduleUpdate(BaseModel):
+    """Partial update for an existing schedule. Timing fields are merged
+    with current values before recomputing next_run_at."""
+
+    model_config = ConfigDict(validate_default=True)
+
+    kind: ScheduleKind | None = None
+    run_at: datetime | None = None
+    cron_expr: str | None = None
+    timezone: str | None = None
+    enabled: bool | None = None
+    payload_override: dict[str, Any] | None = None
+
+    @field_validator("cron_expr")
+    @classmethod
+    def validate_cron(cls, v: str | None) -> str | None:
+        if v is not None:
+            from croniter import croniter
+
+            if not croniter.is_valid(v):
+                raise ValueError(f"Invalid cron expression: {v}")
+        return v
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, v: str | None) -> str | None:
+        if v is not None:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+            try:
+                ZoneInfo(v)
+            except ZoneInfoNotFoundError as exc:
+                raise ValueError(f"Unknown timezone: {v}") from exc
+        return v
+
+
+class ScheduleListItem(ScheduleOut):
+    job_name: str
+    job_status: JobStatus
+    task_type: str
+
+
 class JobCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str = ""

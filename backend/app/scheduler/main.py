@@ -1,24 +1,53 @@
 import asyncio
 
+from app.broker.publisher import BrokerPublisher
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
+from app.db.session import SessionLocal
+from app.scheduler.engine import scan_due
+from app.services import outbox_service
 
 settings = get_settings()
 logger = get_logger("scheduler")
 
 
 async def run() -> None:
-    """Scheduler engine entrypoint.
-
-    Phase 4 will implement: due-schedule scanning with SELECT FOR UPDATE
-    SKIP LOCKED, cron evaluation, outbox dispatch, missed-run recovery.
-    For now this keeps the service alive so the compose topology is valid.
-    """
-    logger.info("scheduler_started", poll_interval=settings.scheduler_poll_interval)
+    """Scheduler loop: each tick (1) claims due schedules and dispatches
+    executions+outbox events atomically, then (2) drains the outbox to
+    RabbitMQ with publisher confirms."""
+    publisher = BrokerPublisher()
+    logger.info(
+        "scheduler_started",
+        poll_interval=settings.scheduler_poll_interval,
+        batch_size=settings.scheduler_batch_size,
+    )
     while True:
-        await asyncio.sleep(settings.scheduler_poll_interval)  # noqa: ASYNC110 - placeholder loop
+        try:
+            async with SessionLocal() as db:
+                stats = await scan_due(db)
+            if stats["dispatched"]:
+                logger.info("dispatched", **stats)
+        except Exception:
+            logger.exception("scan_failed")
+
+        try:
+            async with SessionLocal() as db:
+                n = await outbox_service.publish_pending(db, publisher)
+            if n:
+                logger.info("outbox_published", count=n)
+        except Exception:
+            logger.exception("outbox_publish_failed")
+            try:
+                await publisher.close()
+            except Exception:
+                logger.exception("broker_close_failed")
+
+        await asyncio.sleep(settings.scheduler_poll_interval)
 
 
 if __name__ == "__main__":
     configure_logging()
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    finally:
+        pass

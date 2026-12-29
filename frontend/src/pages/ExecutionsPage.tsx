@@ -58,7 +58,7 @@ export function ExecutionsPage() {
           <div className="p-12 text-center">
             <p className="font-medium text-[var(--text)]">No executions yet</p>
             <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Executions appear here once jobs are dispatched by the scheduler (Phase 4) or run manually.
+              Executions appear here once jobs are dispatched by the scheduler or run manually.
             </p>
           </div>
         ) : (

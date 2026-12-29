@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AppError, NotFoundError
 from app.db.session import get_db
 from app.models.enums import ExecutionStatus
 from app.models.execution import JobExecution
@@ -83,3 +83,18 @@ async def get_worker(
     if w is None:
         raise NotFoundError("Worker not found")
     return w
+
+
+queues_router = APIRouter(prefix="/queues", tags=["queues"])
+
+
+@queues_router.get("/")
+async def list_queues(_: User = Depends(get_current_user)):
+    """Live RabbitMQ queue stats (message backlog, consumers)."""
+    from app.broker.publisher import TASKS_QUEUE, BrokerPublisher
+
+    try:
+        stats = await BrokerPublisher().queue_stats(TASKS_QUEUE)
+    except Exception as exc:
+        raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
+    return {"data": [stats]}

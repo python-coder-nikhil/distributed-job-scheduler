@@ -76,6 +76,23 @@ export interface Worker {
   created_at: string;
 }
 
+export interface ScheduleListItem extends Schedule {
+  id: number;
+  job_id: number;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  created_at: string;
+  job_name: string;
+  job_status: JobStatus;
+  task_type: string;
+}
+
+export interface QueueStats {
+  name: string;
+  messages: number;
+  consumers: number;
+}
+
 export interface PageMeta {
   page: number;
   page_size: number;

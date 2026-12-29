@@ -10,6 +10,8 @@ import { NewJobPage } from "@/pages/jobs/NewJobPage";
 import { JobDetailPage } from "@/pages/jobs/JobDetailPage";
 import { ExecutionsPage } from "@/pages/ExecutionsPage";
 import { WorkersPage } from "@/pages/WorkersPage";
+import { SchedulesPage } from "@/pages/SchedulesPage";
+import { QueuesPage } from "@/pages/QueuesPage";
 
 export default function App() {
   return (
@@ -23,10 +25,10 @@ export default function App() {
             <Route path="jobs" element={<JobsPage />} />
             <Route path="jobs/new" element={<NewJobPage />} />
             <Route path="jobs/:id" element={<JobDetailPage />} />
-            <Route path="schedules" element={<PlaceholderPage path="/schedules" />} />
+            <Route path="schedules" element={<SchedulesPage />} />
             <Route path="executions" element={<ExecutionsPage />} />
             <Route path="workers" element={<WorkersPage />} />
-            <Route path="queues" element={<PlaceholderPage path="/queues" />} />
+            <Route path="queues" element={<QueuesPage />} />
             <Route path="analytics" element={<PlaceholderPage path="/analytics" />} />
             <Route path="logs" element={<PlaceholderPage path="/logs" />} />
             <Route path="health" element={<PlaceholderPage path="/health" />} />

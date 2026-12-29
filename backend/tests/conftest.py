@@ -2,6 +2,9 @@ import os
 
 os.environ["AUTH_RATE_LIMIT"] = "10000/minute"  # tests issue many auth calls
 os.environ["DB_NULL_POOL"] = "1"  # per-test event loops can't share pooled conns
+# Tests TRUNCATE every table — never run them against the dev database.
+os.environ["DATABASE_URL"] = "postgresql+asyncpg://djs:djs@localhost:5432/djs_test"
+os.environ["DATABASE_URL_SYNC"] = "postgresql+psycopg2://djs:djs@localhost:5432/djs_test"
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
