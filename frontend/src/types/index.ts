@@ -1,0 +1,88 @@
+export type JobStatus = "active" | "paused" | "disabled";
+export type ExecutionStatus =
+  | "pending" | "queued" | "running" | "succeeded"
+  | "failed" | "retrying" | "cancelled" | "dead_lettered";
+export type WorkerStatus = "online" | "busy" | "stale" | "offline";
+export type ScheduleKind = "once" | "cron";
+
+export interface Schedule {
+  id?: number;
+  job_id?: number;
+  kind: ScheduleKind;
+  run_at?: string | null;
+  cron_expr?: string | null;
+  timezone: string;
+  enabled: boolean;
+  next_run_at?: string | null;
+  last_run_at?: string | null;
+  created_at?: string;
+}
+
+export interface Job {
+  id: number;
+  name: string;
+  description: string;
+  task_type: string;
+  payload: Record<string, unknown>;
+  priority: number;
+  timeout_seconds: number;
+  max_retries: number;
+  retry_delay_seconds: number;
+  status: JobStatus;
+  owner_id: number;
+  created_at: string;
+  updated_at: string;
+  schedules: Schedule[];
+}
+
+export interface JobListItem {
+  id: number;
+  name: string;
+  task_type: string;
+  priority: number;
+  status: JobStatus;
+  created_at: string;
+  schedules: Schedule[];
+}
+
+export interface Execution {
+  id: number;
+  job_id: number;
+  worker_id: string | null;
+  status: ExecutionStatus;
+  attempt: number;
+  max_attempts: number;
+  priority: number;
+  scheduled_for: string | null;
+  queued_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface Worker {
+  id: string;
+  hostname: string;
+  status: WorkerStatus;
+  concurrency: number;
+  active_tasks: number;
+  max_concurrency: number;
+  task_handlers: string[];
+  total_processed: number;
+  total_failed: number;
+  started_at: string;
+  last_heartbeat_at: string | null;
+  created_at: string;
+}
+
+export interface PageMeta {
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export interface Page<T> {
+  data: T[];
+  meta: PageMeta;
+}
