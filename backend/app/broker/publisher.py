@@ -35,11 +35,9 @@ class BrokerPublisher:
             self._connection = await aio_pika.connect_robust(self._url)
         if self._channel is None:
             self._channel = await self._connection.channel(publisher_confirms=True)
-            await self._channel.declare_queue(
-                self._queue_name,
-                durable=True,
-                arguments={"x-max-priority": QUEUE_MAX_PRIORITY},
-            )
+            from app.broker.topology import declare_topology
+
+            await declare_topology(self._channel)
         logger.info("broker_connected", queue=self._queue_name)
 
     async def close(self) -> None:
@@ -83,3 +81,52 @@ class BrokerPublisher:
             "messages": result.message_count,
             "consumers": result.consumer_count,
         }
+
+    async def dlq_stats(self) -> dict[str, Any]:
+        """Stats for the dead-letter queue."""
+        await self.connect()
+        assert self._channel is not None
+        from app.broker.topology import DLQ_QUEUE
+
+        queue = await self._channel.declare_queue(DLQ_QUEUE, passive=True)
+        result = queue.declaration_result
+        return {
+            "name": DLQ_QUEUE,
+            "messages": result.message_count,
+            "consumers": result.consumer_count,
+        }
+
+    async def replay_dlq(self, max_messages: int = 1000) -> int:
+        """Move dead-lettered messages back onto the tasks queue.
+
+        Each message is republished to `tasks` (preserving priority) and
+        acked from the DLQ — effectively a manual retry of poison work.
+        """
+        import asyncio
+
+        await self.connect()
+        assert self._channel is not None
+        from app.broker.topology import DLQ_QUEUE
+
+        dlq = await self._channel.declare_queue(DLQ_QUEUE, passive=True)
+        replayed = 0
+        while replayed < max_messages:
+            try:
+                message = await asyncio.wait_for(dlq.get(fail=False), timeout=2.0)
+            except TimeoutError:
+                break
+            if message is None:
+                break
+            await self._channel.default_exchange.publish(
+                Message(
+                    body=message.body,
+                    delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                    priority=message.priority or 0,
+                    content_type=message.content_type or "application/json",
+                ),
+                routing_key=self._queue_name,
+            )
+            await message.ack()
+            replayed += 1
+        logger.info("dlq_replayed", count=replayed)
+        return replayed

@@ -96,18 +96,6 @@ async def get_worker(
 queues_router = APIRouter(prefix="/queues", tags=["queues"])
 
 
-@queues_router.get("/")
-async def list_queues(_: User = Depends(get_current_user)):
-    """Live RabbitMQ queue stats (message backlog, consumers)."""
-    from app.broker.publisher import TASKS_QUEUE, BrokerPublisher
-
-    try:
-        stats = await BrokerPublisher().queue_stats(TASKS_QUEUE)
-    except Exception as exc:
-        raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
-    return {"data": [stats]}
-
-
 summary_router = APIRouter(prefix="/summary", tags=["monitoring"])
 logs_router = APIRouter(prefix="/logs", tags=["logs"])
 
@@ -260,3 +248,66 @@ async def list_logs(
         data=[LogOut.model_validate(r) for r in rows],
         meta=PageMeta(page=page, page_size=page_size, total=total),
     )
+
+
+@executions_router.post("/{execution_id}/cancel", response_model=ExecutionOut)
+async def cancel_execution(
+    execution_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Cancel an execution.
+
+    PENDING/QUEUED/RETRYING -> CANCELLED immediately (the queued message
+    becomes a no-op when consumed). RUNNING -> cooperative cancel flag;
+    the worker aborts the handler and reports CANCELLED.
+    """
+    from datetime import UTC, datetime
+
+    from app.core.exceptions import ConflictError
+    from app.models.enums import ExecutionStatus as ES
+
+    ex = await db.get(JobExecution, execution_id)
+    if ex is None:
+        raise NotFoundError("Execution not found")
+    if ex.status in (ES.SUCCEEDED, ES.FAILED, ES.CANCELLED, ES.DEAD_LETTERED):
+        raise ConflictError("Execution already in a terminal state")
+    if ex.status == ES.RUNNING:
+        ex.cancel_requested = True
+    else:
+        ex.status = ES.CANCELLED
+        ex.finished_at = datetime.now(UTC)
+        ex.cancel_requested = True
+    await db.commit()
+    await db.refresh(ex)
+    return ex
+
+
+@queues_router.get("/")
+async def list_queues_all(_: User = Depends(get_current_user)):
+    """Live RabbitMQ stats for tasks + dead-letter queues."""
+    from app.broker.publisher import TASKS_QUEUE, BrokerPublisher
+    from app.broker.topology import DLQ_QUEUE
+
+    pub = BrokerPublisher()
+    try:
+        tasks = await pub.queue_stats(TASKS_QUEUE)
+        try:
+            dlq = await pub.dlq_stats()
+        except Exception:
+            dlq = {"name": DLQ_QUEUE, "messages": 0, "consumers": 0}
+    except Exception as exc:
+        raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
+    return {"data": [tasks, dlq]}
+
+
+@queues_router.post("/dlq/replay")
+async def replay_dead_letters(_: User = Depends(get_current_user)):
+    """Republish all dead-lettered messages back onto the tasks queue."""
+    from app.broker.publisher import BrokerPublisher
+
+    try:
+        n = await BrokerPublisher().replay_dlq()
+    except Exception as exc:
+        raise AppError(status_code=503, detail="RabbitMQ is unreachable") from exc
+    return {"replayed": n}

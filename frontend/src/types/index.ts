@@ -58,6 +58,7 @@ export interface Execution {
   started_at: string | null;
   finished_at: string | null;
   error: string | null;
+  cancel_requested?: boolean;
   created_at: string;
 }
 

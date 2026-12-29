@@ -149,7 +149,12 @@ async def dispatch_execution(
 
 
 async def cancel_job_executions(db: AsyncSession, job_id: int) -> int:
-    """Cancel all non-terminal executions for a job. Returns count cancelled."""
+    """Cancel all non-terminal executions for a job.
+
+    Queued/pending executions are cancelled outright; RUNNING ones get a
+    cooperative cancel flag the worker polls and aborts on. Returns count
+    of executions affected.
+    """
     terminal = {
         ExecutionStatus.SUCCEEDED,
         ExecutionStatus.FAILED,
@@ -164,8 +169,11 @@ async def cancel_job_executions(db: AsyncSession, job_id: int) -> int:
     )
     count = 0
     for ex in res.scalars():
-        ex.status = ExecutionStatus.CANCELLED
-        ex.finished_at = datetime.now(UTC)
+        if ex.status == ExecutionStatus.RUNNING:
+            ex.cancel_requested = True
+        else:
+            ex.status = ExecutionStatus.CANCELLED
+            ex.finished_at = datetime.now(UTC)
         count += 1
     if count:
         await db.commit()

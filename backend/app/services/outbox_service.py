@@ -19,9 +19,14 @@ logger = get_logger("outbox")
 async def claim_unpublished(db: AsyncSession, limit: int = 100) -> list[OutboxEvent]:
     """Claim unpublished outbox events. SKIP LOCKED makes this safe when
     multiple publisher instances run."""
+    now = datetime.now(UTC)
     stmt = (
         select(OutboxEvent)
-        .where(OutboxEvent.published_at.is_(None))
+        .where(
+            OutboxEvent.published_at.is_(None),
+            (OutboxEvent.available_at.is_(None))
+            | (OutboxEvent.available_at <= now),
+        )
         .order_by(OutboxEvent.id)
         .limit(limit)
         .with_for_update(skip_locked=True)

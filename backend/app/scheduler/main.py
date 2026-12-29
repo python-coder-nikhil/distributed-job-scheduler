@@ -5,7 +5,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.session import SessionLocal
 from app.scheduler.engine import scan_due
-from app.services import outbox_service
+from app.services import outbox_service, recovery_service
 
 settings = get_settings()
 logger = get_logger("scheduler")
@@ -41,6 +41,12 @@ async def run() -> None:
                 await publisher.close()
             except Exception:
                 logger.exception("broker_close_failed")
+
+        try:
+            async with SessionLocal() as db:
+                await recovery_service.run_recovery(db)
+        except Exception:
+            logger.exception("recovery_failed")
 
         await asyncio.sleep(settings.scheduler_poll_interval)
 

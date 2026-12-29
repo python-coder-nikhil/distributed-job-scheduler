@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { Execution, ExecutionStatus, Page } from "@/types";
@@ -15,10 +15,18 @@ const STATUSES: ExecutionStatus[] = [
   "pending", "queued", "running", "succeeded", "failed", "retrying", "cancelled", "dead_lettered",
 ];
 
+const TERMINAL: ExecutionStatus[] = ["succeeded", "failed", "cancelled", "dead_lettered"];
+
 export function ExecutionsPage() {
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState(searchParams.get("status") ?? "");
+  const queryClient = useQueryClient();
+
+  const cancel = useMutation({
+    mutationFn: async (id: number) => api.post(`/executions/${id}/cancel`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["executions"] }),
+  });
 
   const query = useQuery<Page<Execution>>({
     queryKey: ["executions", page, status],
@@ -74,6 +82,7 @@ export function ExecutionsPage() {
                   <th className="px-5 py-3 font-medium">Attempt</th>
                   <th className="px-5 py-3 font-medium">Worker</th>
                   <th className="px-5 py-3 font-medium">Created</th>
+                  <th className="px-5 py-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -86,6 +95,18 @@ export function ExecutionsPage() {
                     <td className="px-5 py-3 font-mono text-xs text-[var(--text-muted)]">{ex.worker_id ?? "—"}</td>
                     <td className="px-5 py-3 text-xs text-[var(--text-muted)]">
                       {formatDistanceToNow(new Date(ex.created_at), { addSuffix: true })}
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      {!TERMINAL.includes(ex.status) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={cancel.isPending}
+                          onClick={() => cancel.mutate(ex.id)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}

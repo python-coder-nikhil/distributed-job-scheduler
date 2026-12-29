@@ -168,6 +168,7 @@ class ExecutionOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     error: str | None
+    cancel_requested: bool = False
     created_at: datetime
 
     model_config = {"from_attributes": True}

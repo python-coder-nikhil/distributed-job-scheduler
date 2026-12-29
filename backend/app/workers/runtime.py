@@ -22,15 +22,16 @@ from datetime import UTC, datetime, timedelta
 
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 
-from app.broker.publisher import QUEUE_MAX_PRIORITY, TASKS_QUEUE
+from app.broker.publisher import TASKS_QUEUE
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.session import SessionLocal
 from app.models.enums import ExecutionStatus, LogLevel, WorkerStatus
 from app.models.execution import JobExecution
 from app.models.heartbeat import WorkerHeartbeat
+from app.models.job import Job
 from app.models.log import JobLog
 from app.models.outbox import OutboxEvent
 from app.models.worker import Worker
@@ -96,11 +97,10 @@ class WorkerRuntime:
     async def _connect_broker(self) -> None:
         self._connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         self._channel = await self._connection.channel()
-        self._queue = await self._channel.declare_queue(
-            TASKS_QUEUE,
-            durable=True,
-            arguments={"x-max-priority": QUEUE_MAX_PRIORITY},
-        )
+        from app.broker.topology import declare_topology
+
+        await declare_topology(self._channel)
+        self._queue = await self._channel.declare_queue(TASKS_QUEUE, passive=True)
         await self._queue.consume(self._on_message)
 
     # ------------------------------------------------------------------
@@ -176,22 +176,28 @@ class WorkerRuntime:
             payload = json.loads(message.body)
         except (json.JSONDecodeError, UnicodeDecodeError):
             logger.warning("dropping_malformed_message", body=bytes(message.body)[:200])
-            await message.ack()
+            # Poison message — dead-letter it for inspection instead of acking.
+            await message.nack(requeue=False)
             return
         try:
-            await self.process_payload(payload)
+            outcome = await self.process_payload(payload)
         except Exception:
             # Infra failure (DB/broker) before an outcome was recorded —
             # requeue so the message is redelivered rather than lost.
             logger.exception("process_payload_failed", payload=payload)
             await message.nack(requeue=True)
             return
-        await message.ack()
+        if outcome == "failed":
+            # Terminal failure already recorded in DB — dead-letter the
+            # message so ops can inspect/replay it from tasks.dlq.
+            await message.nack(requeue=False)
+        else:
+            await message.ack()
 
     async def process_payload(self, payload: dict) -> str:
         """Claim → execute → report for one dispatch payload.
 
-        Returns 'succeeded' | 'failed' | 'retrying' | 'skipped'."""
+        Returns 'succeeded' | 'failed' | 'retrying' | 'cancelled' | 'skipped'."""
         execution_id = int(payload["execution_id"])
 
         # ---- Claim (atomic; duplicates/redeliveries lose the race) ----
@@ -221,22 +227,92 @@ class WorkerRuntime:
             execution = await db.get(JobExecution, execution_id)
             await db.commit()
 
+        # Cooperative cancel claimed before we started — don't run at all.
+        if execution.cancel_requested:
+            await self._report_cancelled(execution, "cancelled before start")
+            return "cancelled"
+
         await self._log(execution_id, LogLevel.INFO, f"attempt {execution.attempt} started")
 
-        # ---- Execute ----
+        # ---- Execute (with cancel watcher + timeout) ----
         started = datetime.now(UTC)
         try:
-            handler = get_task_handler(payload["task_type"])
-            result = await asyncio.wait_for(
-                handler(payload.get("payload") or {}, execution),
-                timeout=float(payload.get("timeout_seconds") or 300),
-            )
+            result = await self._run_handler(execution, payload)
+        except asyncio.CancelledError:
+            # Watcher cancelled the handler task after cancel_requested.
+            await self._report_cancelled(execution, "cancelled during execution")
+            return "cancelled"
         except Exception as exc:
             return await self._report_failure(execution, exc)
 
         duration_ms = int((datetime.now(UTC) - started).total_seconds() * 1000)
         await self._report_success(execution, result, duration_ms)
         return "succeeded"
+
+    async def _run_handler(self, execution: JobExecution, payload: dict):
+        """Run the task handler under a timeout while polling the
+        cancel_requested flag (~1s granularity) and renewing the execution
+        lease so long-running tasks aren't reclaimed by crash recovery."""
+        handler = get_task_handler(payload["task_type"])
+        task = asyncio.ensure_future(
+            asyncio.wait_for(
+                handler(payload.get("payload") or {}, execution),
+                timeout=float(payload.get("timeout_seconds") or 300),
+            )
+        )
+        lease_seconds = settings.execution_lease_seconds
+        renew_every = max(5.0, lease_seconds / 3)
+        last_renew = datetime.now(UTC)
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=1.0)
+                if done:
+                    return task.result()
+                now = datetime.now(UTC)
+                if (now - last_renew).total_seconds() >= renew_every:
+                    await self._renew_lease(execution.id, now + timedelta(seconds=lease_seconds))
+                    last_renew = now
+                if await self._cancel_requested(execution.id):
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception as exc:
+                        logger.debug("cancelled_handler_raised", error=str(exc))
+                    raise asyncio.CancelledError
+        finally:
+            if not task.done():
+                task.cancel()
+
+    async def _renew_lease(self, execution_id: int, new_expiry: datetime) -> None:
+        try:
+            async with SessionLocal() as db:
+                await db.execute(
+                    update(JobExecution)
+                    .where(
+                        JobExecution.id == execution_id,
+                        JobExecution.status == ExecutionStatus.RUNNING,
+                    )
+                    .values(lease_expires_at=new_expiry)
+                )
+                await db.commit()
+        except Exception:
+            logger.exception("lease_renew_failed", execution_id=execution_id)
+
+    async def _cancel_requested(self, execution_id: int) -> bool:
+        try:
+            async with SessionLocal() as db:
+                return bool(
+                    await db.scalar(
+                        select(JobExecution.cancel_requested).where(
+                            JobExecution.id == execution_id
+                        )
+                    )
+                )
+        except Exception:
+            logger.exception("cancel_flag_check_failed", execution_id=execution_id)
+            return False
 
     # ------------------------------------------------------------------
     # Outcome reporting
@@ -262,11 +338,13 @@ class WorkerRuntime:
         retry = execution.attempt < execution.max_attempts
         async with SessionLocal() as db:
             ex = await db.get(JobExecution, execution.id)
+            job = await db.get(Job, ex.job_id)
             ex.error = error
             ex.finished_at = None if retry else datetime.now(UTC)
             if retry:
                 ex.status = ExecutionStatus.RETRYING
                 ex.lease_expires_at = None
+                delay = self._retry_delay(job, execution.attempt)
                 db.add(
                     OutboxEvent(
                         event_type="task.dispatch",
@@ -274,12 +352,15 @@ class WorkerRuntime:
                         payload={
                             "execution_id": ex.id,
                             "job_id": ex.job_id,
-                            "task_type": await self._task_type(db, ex.job_id),
+                            "task_type": job.task_type,
                             "payload": ex.payload,
                             "priority": ex.priority,
-                            "timeout_seconds": await self._timeout(db, ex.job_id),
+                            "timeout_seconds": job.timeout_seconds,
                             "attempt": ex.attempt,
                         },
+                        # Delayed retry: publisher holds the event until
+                        # available_at — exponential backoff, no hot loop.
+                        available_at=datetime.now(UTC) + timedelta(seconds=delay),
                     )
                 )
             else:
@@ -297,15 +378,31 @@ class WorkerRuntime:
         )
         return outcome
 
-    async def _task_type(self, db, job_id: int) -> str:
-        from app.models.job import Job
+    @staticmethod
+    def _retry_delay(job, failed_attempt: int) -> int:
+        """Exponential backoff: retry_delay * 2^(attempt-1), capped."""
+        base = job.retry_delay_seconds or 0
+        if base <= 0:
+            return 0
+        delay = base * (2 ** max(0, failed_attempt - 1))
+        return min(delay, settings.max_retry_delay_seconds)
 
-        return (await db.get(Job, job_id)).task_type
-
-    async def _timeout(self, db, job_id: int) -> int:
-        from app.models.job import Job
-
-        return (await db.get(Job, job_id)).timeout_seconds
+    async def _report_cancelled(self, execution: JobExecution, reason: str) -> None:
+        async with SessionLocal() as db:
+            ex = await db.get(JobExecution, execution.id)
+            # Only cancel if still in a cancellable state — a fast handler
+            # may have already reported success.
+            if ex.status not in (ExecutionStatus.RUNNING, ExecutionStatus.QUEUED):
+                await db.commit()
+                return
+            ex.status = ExecutionStatus.CANCELLED
+            ex.finished_at = datetime.now(UTC)
+            ex.error = reason[:4000]
+            ex.lease_expires_at = None
+            await self._bump_worker(db, ok=True)
+            await db.commit()
+        await self._log(execution.id, LogLevel.WARNING, reason)
+        logger.info("execution_cancelled", execution_id=execution.id, reason=reason)
 
     async def _bump_worker(self, db, *, ok: bool) -> None:
         worker = await db.get(Worker, self.worker_id)

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -42,5 +42,10 @@ class JobExecution(Base, TimestampMixin):
     )
     error: Mapped[str | None] = mapped_column(String(4000), nullable=True)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Cooperative cancellation: set by the API; the worker checks it before
+    # and during handler execution.
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
 
     job: Mapped["Job"] = relationship(back_populates="executions")
