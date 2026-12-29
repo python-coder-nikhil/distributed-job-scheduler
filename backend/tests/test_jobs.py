@@ -115,3 +115,27 @@ async def test_viewer_cannot_mutate(client, admin_auth):
     assert res.status_code == 403
     # but can read
     assert (await client.get("/api/v1/jobs/", headers=viewer_headers)).status_code == 200
+
+
+async def test_schedule_toggle_enable_disable(client, admin_auth):
+    """PATCH /schedules/{id} toggles enabled and maintains next_run_at:
+    disable clears it, enable recomputes it."""
+    headers, _ = admin_auth
+    res = await client.post(
+        "/api/v1/jobs/",
+        json={**JOB, "schedules": [{"kind": "cron", "cron_expr": "*/15 * * * *"}]},
+        headers=headers,
+    )
+    sid = res.json()["schedules"][0]["id"]
+
+    # disable -> enabled false, next_run_at cleared
+    r = await client.patch(f"/api/v1/schedules/{sid}", json={"enabled": False}, headers=headers)
+    assert r.status_code == 200
+    assert r.json()["enabled"] is False
+    assert r.json()["next_run_at"] is None
+
+    # enable -> recomputes next_run_at for the cron schedule
+    r = await client.patch(f"/api/v1/schedules/{sid}", json={"enabled": True}, headers=headers)
+    assert r.status_code == 200
+    assert r.json()["enabled"] is True
+    assert r.json()["next_run_at"] is not None

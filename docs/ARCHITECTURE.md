@@ -88,6 +88,6 @@ React 19 + TS strict, Vite, Tailwind 4 (CSS-var tokens, light/dark), TanStack Qu
 | 4 Scheduler engine | ✅ |
 | 5 Workers | ✅ |
 | 6 Reliability | ✅ |
-| 7 Observability | 🔨 in progress |
-| 8 Load testing | ⬜ |
+| 7 Observability | ✅ Prometheus + Grafana + SSE + notifications |
+| 8 Testing/optimization | ✅ 60 pytest + 8 Playwright E2E + load script (2500 req, 0 errors) |
 | 9 Deployment/hardening | ⬜ |

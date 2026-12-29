@@ -50,7 +50,7 @@ class BrokerPublisher:
     @staticmethod
     def _to_mq_priority(job_priority: int) -> int:
         # Job priority 1 (highest) .. 10 (lowest) -> MQ priority 9 .. 0
-        return max(0, QUEUE_MAX_PRIORITY - 1 - (job_priority - 1))
+        return max(0, min(QUEUE_MAX_PRIORITY, QUEUE_MAX_PRIORITY - job_priority))
 
     async def publish_task(self, payload: dict[str, Any]) -> None:
         """Publish one dispatch message. Raises on broker failure — caller

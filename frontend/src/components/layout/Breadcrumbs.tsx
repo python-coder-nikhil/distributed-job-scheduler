@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   logs: "Logs",
   health: "System Health",
   settings: "Settings",
+  users: "Users",
 };
 
 export function Breadcrumbs({ pathname }: { pathname: string }) {

@@ -13,9 +13,11 @@ import {
   ScrollText,
   Settings,
   Layers,
+  Users,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -39,6 +41,8 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile }: SidebarProps) {
+  const role = useAuthStore((s) => s.user?.role);
+  const nav = role === "admin" ? [...NAV.slice(0, -1), { to: "/users", label: "Users", icon: Users }, NAV[NAV.length - 1]] : NAV;
   return (
     <>
       {/* Mobile overlay */}
@@ -68,7 +72,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile }: Side
 
         <nav className="flex-1 overflow-y-auto px-2 py-3">
           <ul className="space-y-0.5">
-            {NAV.map(({ to, label, icon: Icon, end }) => (
+            {nav.map(({ to, label, icon: Icon, end }) => (
               <li key={to}>
                 <NavLink
                   to={to}

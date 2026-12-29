@@ -84,7 +84,10 @@ async def list_schedules(
     rows = (
         await db.execute(
             base.options(selectinload(JobSchedule.job))
-            .order_by(JobSchedule.next_run_at.asc().nulls_last())
+            # Stable ordering by id: sorting by next_run_at makes rows jump
+            # around every time a schedule is enabled/disabled, which reads
+            # as "the wrong row changed" in the UI.
+            .order_by(JobSchedule.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )

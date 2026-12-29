@@ -62,8 +62,10 @@ docker-compose.yml
 ```bash
 cd backend && .venv/bin/pytest
 cd frontend && npm run typecheck && npm run lint && npm run test && npm run build
+cd frontend && npm run test:e2e   # Playwright E2E (needs the stack running)
+cd backend && .venv/bin/python scripts/load_test.py 50 50   # load test
 ```
 
 ## Roadmap
 
-See the project plan: Phase 3 auth + job APIs → Phase 4 scheduler → Phase 5 workers → Phase 6 reliability → Phase 7 monitoring/analytics → Phase 8 testing/load → Phase 9 production hardening.
+Phases 1–8 complete. Remaining: Phase 9 production hardening (deployment, secrets management, backup/DR).

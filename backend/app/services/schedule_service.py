@@ -64,7 +64,11 @@ async def update_schedule(db, sched: "JobSchedule", data) -> "JobSchedule":
     )
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(sched, field, value)
-    if timing_changed or data.enabled is True:
+    if data.enabled is False:
+        # Disabled schedules have no next run — clear it so the UI doesn't
+        # show a stale "next run" timestamp that will never fire.
+        sched.next_run_at = None
+    elif timing_changed or data.enabled is True:
         sched.next_run_at = compute_next_run_at(
             sched.kind.value, sched.run_at, sched.cron_expr, sched.timezone
         )

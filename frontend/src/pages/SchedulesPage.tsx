@@ -19,6 +19,7 @@ function scheduleLabel(s: ScheduleListItem): string {
 export function SchedulesPage() {
   const [page, setPage] = useState(1);
   const [deleting, setDeleting] = useState<ScheduleListItem | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const query = useQuery<Page<ScheduleListItem>>({
@@ -32,7 +33,26 @@ export function SchedulesPage() {
   const toggle = useMutation({
     mutationFn: async (s: ScheduleListItem) =>
       api.patch(`/schedules/${s.id}`, { enabled: !s.enabled }),
-    onSuccess: invalidate,
+    // Optimistic flip so the toggle responds instantly and the row doesn't
+    // appear to "jump" while the refetch re-sorts by next_run_at.
+    onMutate: async (s) => {
+      setActionError(null);
+      await queryClient.cancelQueries({ queryKey: ["schedules"] });
+      queryClient.setQueriesData<Page<ScheduleListItem>>(
+        { queryKey: ["schedules"] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                data: old.data.map((x) =>
+                  x.id === s.id ? { ...x, enabled: !x.enabled } : x,
+                ),
+              }
+            : old,
+      );
+    },
+    onError: (e) => setActionError(apiErrorMessage(e)),
+    onSettled: invalidate,
   });
 
   const remove = useMutation({
@@ -63,6 +83,12 @@ export function SchedulesPage() {
           <RefreshCw className={query.isFetching ? "size-4 animate-spin" : "size-4"} />
         </Button>
       </div>
+
+      {actionError && (
+        <div className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]">
+          {actionError}
+        </div>
+      )}
 
       <Card className="overflow-hidden">
         {query.isLoading ? (
@@ -117,11 +143,13 @@ export function SchedulesPage() {
                     <td className="px-5 py-3">
                       <button
                         onClick={() => toggle.mutate(s)}
-                        disabled={toggle.isPending}
-                        className={`relative h-5 w-9 rounded-full transition-colors ${
+                        disabled={toggle.isPending && toggle.variables?.id === s.id}
+                        aria-pressed={s.enabled}
+                        title={s.enabled ? "Click to disable" : "Click to enable"}
+                        className={`relative h-5 w-9 rounded-full transition-colors disabled:opacity-50 ${
                           s.enabled ? "bg-[var(--primary)]" : "bg-[var(--border)]"
                         }`}
-                        aria-label={s.enabled ? "Disable schedule" : "Enable schedule"}
+                        aria-label={`Schedule ${s.id} for ${s.job_name}: ${s.enabled ? "enabled" : "disabled"}`}
                       >
                         <span
                           className={`absolute top-0.5 size-4 rounded-full bg-white transition-all ${

@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import auth, health, jobs, monitoring, notifications, schedules, system
+from app.api.v1 import auth, health, jobs, monitoring, notifications, schedules, system, users
 
 router = APIRouter()
 router.include_router(health.router, tags=["health"])
@@ -15,3 +15,4 @@ router.include_router(monitoring.logs_router)
 router.include_router(monitoring.events_router)
 router.include_router(system.router)
 router.include_router(notifications.router)
+router.include_router(users.router)
