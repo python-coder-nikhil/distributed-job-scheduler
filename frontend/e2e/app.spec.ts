@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-const EMAIL = process.env.E2E_EMAIL ?? "nikhil@gmail.com";
-const PASSWORD = process.env.E2E_PASSWORD ?? "Ns998011@";
+const EMAIL = process.env.E2E_EMAIL ?? "e2e@example.com";
+const PASSWORD = process.env.E2E_PASSWORD ?? "E2eTestPassword123!";
 
 async function login(page: import("@playwright/test").Page) {
   await page.goto("/login");
@@ -52,7 +52,7 @@ test("users page is admin-only and lists users", async ({ page }) => {
   await login(page);
   await page.goto("/users");
   await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
-  await expect(page.getByText("nikhil@gmail.com")).toBeVisible();
+  await expect(page.getByText(EMAIL)).toBeVisible();
 });
 
 test("mobile viewport: sidebar collapses to drawer", async ({ page }) => {
