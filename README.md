@@ -89,7 +89,9 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
 See `docs/DEPLOYMENT.md` for secrets management, TLS, scaling, health checks,
-and backup/DR procedures.
+and backup/DR procedures. `docs/SECURITY.md` covers the security review,
+`docs/BENCHMARKS.md` the measured load results, and
+`docs/PRODUCTION_READINESS.md` the final readiness review.
 
 ## Benchmarks (measured, local Docker stack)
 
