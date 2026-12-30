@@ -1,8 +1,27 @@
 # Distributed Job Scheduler
 
-A production-grade, independently developed alternative to Celery + Airflow: a distributed job scheduling platform with a custom scheduling engine, RabbitMQ-based task distribution, distributed Python workers, PostgreSQL persistence, and a React/TypeScript admin dashboard.
+A production-grade distributed job scheduling platform — an independently
+built alternative to Celery + Airflow. Schedule one-off and recurring jobs,
+dispatch them reliably through RabbitMQ to a pool of Python workers, and
+monitor everything from a React dashboard.
 
-> Status: **complete — all 9 phases delivered and verified**. Auth + RBAC, jobs/schedules CRUD, scheduler engine with outbox dispatch, distributed workers with retries/DLQ/crash-recovery/cancellation, Prometheus metrics + Grafana dashboards + SSE live updates, full test suite (62 pytest + 8 Playwright E2E + load tests), CI pipeline, and production deployment docs. See `docs/ARCHITECTURE.md` and `docs/DEPLOYMENT.md`.
+**Try it:** `docker compose up --build` → http://localhost:3000
+(Register the first account — it becomes the admin.)
+
+## Why this project
+
+Most job schedulers either hide their internals or lean on a framework.
+This one implements the hard parts from scratch and proves they work:
+
+- **Distributed scheduling** — multiple scheduler replicas race safely using
+  `SELECT … FOR UPDATE SKIP LOCKED`; no duplicate dispatch, no lost schedules.
+- **Transactional outbox** — executions and broker messages commit atomically;
+  a crashed publisher can never strand a job between "scheduled" and "queued".
+- **At-least-once delivery + idempotency** — workers may see a task twice;
+  idempotency keys make replays safe.
+- **Crash recovery** — heartbeats + lease expiry requeue abandoned work
+  automatically (verified by killing a worker mid-task).
+- **Job dependencies** — jobs can wait on other jobs, with cycle prevention.
 
 ## Screenshots
 
@@ -14,39 +33,50 @@ A production-grade, independently developed alternative to Celery + Airflow: a d
 |---|---|---|---|
 | ![Schedules](docs/screenshots/schedules.png) | ![Analytics](docs/screenshots/analytics.png) | ![Queues](docs/screenshots/queues.png) | ![Login](docs/screenshots/login.png) |
 
+Dark mode and mobile layouts included — see `docs/screenshots/`.
+
 ## Architecture
 
 ```
 React SPA ──REST──▶ FastAPI ──▶ PostgreSQL
-                        │
-        Scheduler ──outbox──▶ RabbitMQ ──▶ Workers ──▶ Postgres/Redis
+                        │            ▲
+        Scheduler ──outbox──▶ RabbitMQ ──▶ Workers ──┘
 ```
 
-- **API service** (FastAPI): auth, jobs, schedules, executions, workers, queues, analytics.
-- **Scheduler service**: claims due schedules via `SELECT … FOR UPDATE SKIP LOCKED` (multi-replica safe), writes executions + outbox events transactionally.
-- **Worker service**: consumes tasks from RabbitMQ, executes only registry-whitelisted handlers, reports status/heartbeats, honors leases and timeouts.
-- **Transactional outbox**: guarantees scheduled executions are never silently lost between DB commit and broker publish.
+- **API** (FastAPI): JWT auth + RBAC, jobs/schedules/executions/dependencies,
+  workers, queues, analytics, SSE live updates.
+- **Scheduler**: claims due schedules with row-level locks, writes execution +
+  outbox event in one transaction, bounded catch-up after downtime.
+- **Workers**: consume from RabbitMQ, run only registry-whitelisted task
+  handlers, honor leases/timeouts, report heartbeats.
+- **Outbox publisher**: drains unpublished events to the broker with confirms.
 
-## Stack
+## Tech stack
 
-- Backend: Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic, Pydantic v2, aio-pika, asyncpg, structlog, Prometheus client
-- Frontend: React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query, Zustand, React Hook Form + Zod, Recharts, Framer Motion, Lucide
-- Infra: PostgreSQL 16, RabbitMQ 3.13, Redis 7, Prometheus, Grafana (later phases), Docker Compose
+| Layer | Technologies |
+|---|---|
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 async, Alembic, Pydantic v2, aio-pika, asyncpg, structlog, Prometheus client |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query, Zustand, React Hook Form + Zod, Recharts |
+| Data/infra | PostgreSQL 16, RabbitMQ 3.13, Redis 7, Prometheus, Grafana, Docker Compose |
 
-## Quick start (Phase 2 foundation)
+## Quick start
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 
-- Frontend (nginx-served production build): http://localhost:3000
-- API + OpenAPI docs: http://localhost:8000/api/docs
-- RabbitMQ management: http://localhost:15672 (djs/djs)
-- Prometheus: http://localhost:9091
-- Grafana (admin/admin): http://localhost:3001 — "Distributed Job Scheduler" dashboard pre-provisioned
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:3000 |
+| API + OpenAPI docs | http://localhost:8000/api/docs |
+| RabbitMQ management | http://localhost:15672 (`djs`/`djs`) |
+| Prometheus | http://localhost:9091 |
+| Grafana (`admin`/`admin`) | http://localhost:3001 |
 
-Local development:
+The **first registered account becomes admin**; later accounts are viewers.
+
+Local development (without Docker for app code):
 
 ```bash
 # backend
@@ -54,59 +84,63 @@ cd backend && python3.12 -m venv .venv && .venv/bin/pip install -r requirements.
 .venv/bin/alembic upgrade head
 .venv/bin/uvicorn app.main:app --reload --port 8000
 
-# frontend
-cd frontend && npm install && npm run dev   # http://localhost:5173, proxies /api → :8000
+# frontend (proxies /api → :8000)
+cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-## Project layout
+For production deployment, TLS, scaling, and backups see
+`docs/DEPLOYMENT.md`; the readiness review is in
+`docs/PRODUCTION_READINESS.md`.
 
-```
-backend/app/{api,core,db,models,schemas,repositories,services,scheduler,workers,broker,tasks,monitoring}
-frontend/src/{components,pages,layouts,lib,stores,test}
-infrastructure/   # prometheus, grafana, nginx (later phases)
-docker-compose.yml
-```
+## Verified reliability (not just unit tests)
+
+Tested against the live compose stack — see `docs/BENCHMARKS.md`:
+
+- 20 due jobs claimed by **3 racing scheduler instances** → exactly 20
+  executions, zero duplicates.
+- Worker `docker kill` mid-task → lease expiry → automatic requeue → success
+  on attempt 2.
+- RabbitMQ stopped during dispatch → outbox event held → published and
+  executed on restart.
+- `--scale worker=3` → executions distributed across all workers.
 
 ## Testing
 
 ```bash
-cd backend && .venv/bin/pytest
+# Backend — 71 tests (unit + integration, real Postgres)
+cd backend && TEST_DATABASE_URL=postgresql+asyncpg://djs:djs@localhost:5432/djs_test \
+    .venv/bin/pytest
 cd backend && .venv/bin/ruff check . && .venv/bin/mypy app
+
+# Frontend — typecheck, lint, 4 Vitest tests, production build
 cd frontend && npm run typecheck && npm run lint && npm run test && npm run build
-cd frontend && npm run test:e2e   # Playwright E2E (needs the stack running)
+
+# E2E — 8 Playwright tests (needs the stack running)
+cd frontend && npx playwright test
+
+# Load — asyncio script or Locust (see docs/BENCHMARKS.md)
 cd backend && DJS_LOAD_EMAIL=you@example.com DJS_LOAD_PASSWORD=secret \
-    .venv/bin/python scripts/load_test.py 50 50   # asyncio load test
-DJS_LOAD_EMAIL=you@example.com DJS_LOAD_PASSWORD=secret \
-    .venv/bin/locust -f ../load-tests/locustfile.py --headless -u 50 -r 5 -t 60s \
-    --host http://localhost:8000   # Locust load test
+    .venv/bin/python scripts/load_test.py 50 50
 ```
 
-## Production deployment
+## Documentation
 
-```bash
-cp .env.example .env   # set real secrets — see docs/DEPLOYMENT.md
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-```
+| Doc | Contents |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | ER diagram, API contract, execution lifecycle, phase status |
+| [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Prod compose, secrets, TLS, scaling, backup/DR |
+| [SECURITY.md](docs/SECURITY.md) | Security review: findings, fixes, remaining risks |
+| [BENCHMARKS.md](docs/BENCHMARKS.md) | Measured load + chaos-test results with repro commands |
+| [PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) | Final gate review and honest verdict |
 
-See `docs/DEPLOYMENT.md` for secrets management, TLS, scaling, health checks,
-and backup/DR procedures. `docs/SECURITY.md` covers the security review,
-`docs/BENCHMARKS.md` the measured load results, and
-`docs/PRODUCTION_READINESS.md` the final readiness review.
+## Honest status
 
-## Benchmarks (measured, local Docker stack)
+Staging-ready / production candidate. All core distributed-systems
+guarantees are verified by execution. Remaining gaps are deployment-time
+concerns (TLS termination, edge rate limiting) and a CI pipeline that has
+been written but not yet exercised on GitHub runners — see
+`docs/PRODUCTION_READINESS.md`.
 
-`scripts/load_test.py`, 50 concurrent workers × 50 requests (2,500 total)
-mixed read/write workload against the compose stack (api + Postgres +
-RabbitMQ + worker, single replica each, Apple Silicon laptop):
+## License
 
-- **Throughput:** ~158 req/s
-- **Latency:** p50 ≈ 233 ms, p95 ≈ 642 ms, p99 ≈ 733 ms
-- **Errors:** 0 / 2,500
-
-These are real measured numbers for this environment only — re-run the load
-test in your target environment before quoting them.
-
-## Roadmap
-
-All phases complete. See `docs/ARCHITECTURE.md` for the phase-by-phase status
-table and known limitations.
+MIT — see [LICENSE](LICENSE).
